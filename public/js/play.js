@@ -112,7 +112,7 @@ function header() {
 }
 function updateClock() {
   const clock = $("#clock");
-  const timed = S && (S.phase === "writing" || S.phase === "guessing" || S.phase === "lookup") && S.deadline;
+  const timed = S && ["writing", "swapping", "guessing", "lookup"].includes(S.phase) && S.deadline;
   clock.classList.toggle("hidden", !timed);
   if (timed) {
     const left = secondsLeft(S.deadline);
@@ -129,7 +129,7 @@ const buzz = () => navigator.vibrate?.(60);
 function render() {
   header();
   updateClock();
-  const fn = { lobby: lobby, prepping: prepping, writing: writing, generating: generating, guessing: guessing, lookup: lookup, reveal: reveal, scores: scores }[S.phase];
+  const fn = { lobby: lobby, prepping: prepping, writing: writing, generating: generating, swapping: swapping, guessing: guessing, lookup: lookup, reveal: reveal, scores: scores }[S.phase];
   fn?.();
 }
 
@@ -163,6 +163,7 @@ function lobby() {
         <label>Rounds <select data-k="rounds">${opt([1, 2, 3, 4, 5], st.rounds)}</select></label>
         <label>Answer time <select data-k="writeSeconds">${opt([45, 60, 90, 120, 180], st.writeSeconds, (v) => `${v}s`)}</select></label>
         <label>Guess time <select data-k="secondsPerQuestion">${opt([15, 20, 30, 45, 60], st.secondsPerQuestion, (v) => `${v}s / question`)}</select></label>
+        <label>Swap time <select data-k="swapSeconds">${opt([0, 15, 30, 45, 60], st.swapSeconds ?? 30, (v) => (v ? `${v}s` : "Off"))}</select></label>
         <button class="btn pink" id="startBtn" style="width:100%;margin-top:6px" ${S.players.length < S.minPlayers ? "disabled" : ""}>Start game (${S.players.length} players)</button>
       </div>`
          : ""
@@ -272,7 +273,45 @@ function writing() {
 
 function generating() {
   editing = false;
-  setScreen("generating", `<div class="big-msg"><div><div class="spinner"></div>Mixing in the fake answers…<br><span class="muted" style="font-size:1rem">Look at the TV!</span></div></div>`);
+  setScreen("generating", `<div class="big-msg"><div><div class="spinner"></div>Waiting for everyone…</div></div>`);
+}
+
+function swapping() {
+  const w = S.swapping;
+  if (!w) {
+    setScreen("swapping:none", `<div class="big-msg"><div><span class="emoji">⏳</span>Sit tight, everyone's almost ready.</div></div>`);
+    return;
+  }
+  if (w.done) {
+    setScreen("swapping:done", `<div class="big-msg"><div><span class="emoji">✅</span>Locked in!<br><span class="muted" style="font-size:1rem">Waiting for everyone…</span></div></div>`);
+    return;
+  }
+  const changed = setScreen(
+    `swapping:${w.swapsLeft}:${w.fakes.join("|")}`,
+    `<h2 style="margin-bottom:4px">Here's what you're up against</h2>
+     <p class="muted" style="margin:0 0 12px">These fakes will be mixed in with your answer. Tap one that gives you away to swap it.</p>
+     <div class="qcard">
+       <div class="question" style="font-size:1.1rem">${esc(w.question)}</div>
+       <div class="muted" style="font-size:.85rem">Your answer</div>
+       <div class="real-answer">${esc(w.answer)}</div>
+       <div class="tools" style="margin:14px 0 8px"><span class="muted" style="font-size:.85rem">The fakes</span>
+         <span class="swaps ${w.swapsLeft ? "" : "none"}">Swaps left: ${w.swapsLeft}/${w.maxSwaps}</span></div>
+       ${w.fakes.map((f, i) => `<button class="choice fake" data-swap="${i}" ${w.swapsLeft ? "" : "disabled"}><span>${esc(f)}</span>${w.swapsLeft ? '<span class="swap-ico">🔀</span>' : ""}</button>`).join("")}
+     </div>
+     <button class="btn pink" id="swapDoneBtn" style="width:100%;margin-top:14px">Done</button>`,
+  );
+  if (!changed) return;
+  screen.querySelectorAll("[data-swap]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        screen.querySelectorAll("[data-swap]").forEach((x) => (x.disabled = true));
+        send({ t: "swap", index: Number(b.dataset.swap) });
+      }),
+  );
+  $("#swapDoneBtn").onclick = () => {
+    $("#swapDoneBtn").disabled = true;
+    send({ t: "swapDone" });
+  };
 }
 
 function guessing() {

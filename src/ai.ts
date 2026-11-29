@@ -31,7 +31,7 @@ What makes a good question:
 
 const DECOY_SYSTEM = `You write decoy answers for "Are We Friends?", an in-person party game. A player typed a real answer to a question about themselves. Their friends will see the real answer mixed in with your decoys and try to pick the real one. Your job is to make that genuinely hard.
 
-Write exactly 6 decoys that this same person could plausibly have typed. (Only the closest matches get used, so each one must stand on its own.)
+Write exactly 10 decoys that this same person could plausibly have typed. (Only the best get used, so each one must stand on its own.)
 
 Match the real answer's writing style closely:
 - Length: within a couple of words of the real answer's word count. Same sentence shape: if theirs is a fragment, yours are fragments; if theirs is one full sentence, yours are one full sentence.
@@ -55,7 +55,7 @@ Content rules:
 
 const REVIEW_SYSTEM = `You are the final quality check for "Are We Friends?", an in-person party game. Players see one real answer that a friend typed about themselves, mixed in with fakes, and try to spot the real one. The players know this person well, so any fake that feels off makes the real answer obvious.
 
-You get the question, the real answer, and candidate fakes. Return the 3 fakes that would be hardest to tell apart from the real answer, fixing any giveaway with the smallest possible edit.
+You get the question, the real answer, and candidate fakes. Return the 8 fakes that would be hardest to tell apart from the real answer, best first, fixing any giveaway with the smallest possible edit.
 
 Giveaways to fix or reject:
 - Fakes that copy the real answer's pattern without its meaning. First work out what each part of the real answer refers to, then check each fake follows the same logic with correct facts. Example: real answer "The All-American Rejects (Tyson <3)": Tyson Ritter is that band's singer, so a fake like "Paramore (Hayley <3)" works, while "Kanye at Madison Square (Mike <3)" or "Paramore (Tyson <3)" is an instant giveaway. Fix the name to the right person or drop the fake.
@@ -64,7 +64,7 @@ Giveaways to fix or reject:
 - Different formatting: capitalization, punctuation, emoji vs words, or slang/filler (lol, tbh, haha) the player didn't use.
 - A fake that doesn't answer the question, is implausible for an ordinary person, or is nearly identical to the real answer or another fake.
 
-Return exactly 3 fakes, and never return the real answer itself.`;
+Return up to 8 fakes, best first, and never return the real answer itself.`;
 
 const QuestionsSchema = z.object({ questions: z.array(z.object({ text: z.string(), tags: z.array(z.enum(TOPICS)) })) });
 const DecoysSchema = z.object({ decoys: z.array(z.string()) });
@@ -198,16 +198,21 @@ function fallbackDecoys(answer: string, n: number, exclude: string[]): string[] 
 /**
  * Two passes, since quality matters more than speed here (generation starts in the background
  * as soon as a player submits, so the extra seconds are mostly hidden):
- *   1. Write 6 candidates in the player's style.
- *   2. Review them the way the player's friends would, fix giveaways, keep the best 3.
+ *   1. Write 10 candidates in the player's style.
+ *   2. Review them the way the player's friends would, fix giveaways, keep the best 8:
+ *      3 are shown to guessers and up to 5 are hidden spares the player can swap in.
  * Code then enforces format (no new emoji/slang, same caps and punctuation) and shape.
  */
 export async function generateDecoys(
   apiKey: string | undefined,
   req: DecoyRequest,
-): Promise<{ decoys: string[]; source: "ai" | "fallback" }> {
+): Promise<{ decoys: string[]; spares: string[]; source: "ai" | "fallback" }> {
   const NEED = 3;
-  if (!apiKey) return { decoys: fallbackDecoys(req.answer, NEED, []), source: "fallback" };
+  const SPARES = 5;
+  if (!apiKey) {
+    const all = fallbackDecoys(req.answer, NEED + SPARES, []);
+    return { decoys: all.slice(0, NEED), spares: all.slice(NEED), source: "fallback" };
+  }
   const c = client(apiKey);
   const tidy = (raw: string[], exclude: string[] = []) => {
     const seen = new Set([req.answer, ...exclude].map((x) => x.toLowerCase()));
@@ -236,14 +241,15 @@ export async function generateDecoys(
       thinking: { type: "adaptive" },
       output_config: { effort: "medium", format: zodOutputFormat(DecoysSchema) },
       system: DECOY_SYSTEM,
-      messages: [{ role: "user", content: `${context}${earlier}\n\nThe real answer is ${wordCount(req.answer)} word(s). Write 6 decoys.` }],
+      messages: [{ role: "user", content: `${context}${earlier}\n\nThe real answer is ${wordCount(req.answer)} word(s). Write 10 decoys.` }],
     });
     if (draft.stop_reason === "refusal" || !draft.parsed_output) throw new Error(`no output (${draft.stop_reason})`);
     candidates = tidy(draft.parsed_output.decoys);
     if (candidates.length === 0) throw new Error("no usable candidates");
   } catch (err) {
     console.error("generateDecoys draft failed", err);
-    return { decoys: fallbackDecoys(req.answer, NEED, []), source: "fallback" };
+    const all = fallbackDecoys(req.answer, NEED + SPARES, []);
+    return { decoys: all.slice(0, NEED), spares: all.slice(NEED), source: "fallback" };
   }
 
   let reviewed: string[] = [];
@@ -257,7 +263,7 @@ export async function generateDecoys(
       messages: [
         {
           role: "user",
-          content: `${context}\n<candidate_fakes>\n${candidates.map((d, i) => `${i + 1}. ${d}`).join("\n")}\n</candidate_fakes>\n\nReturn the best 3 fakes.`,
+          content: `${context}\n<candidate_fakes>\n${candidates.map((d, i) => `${i + 1}. ${d}`).join("\n")}\n</candidate_fakes>\n\nReturn the best 8 fakes, best first.`,
         },
       ],
     });
@@ -266,9 +272,11 @@ export async function generateDecoys(
     console.error("generateDecoys review failed, using unreviewed candidates", err);
   }
 
-  // Reviewed picks first; top up from the remaining candidates (closest in shape), then generic fallbacks.
-  const picks = closestInShape(req.answer, reviewed, NEED);
-  if (picks.length < NEED) picks.push(...closestInShape(req.answer, candidates.filter((d) => !picks.includes(d)), NEED - picks.length));
+  // Reviewed picks first (closest in shape first), topped up from the other candidates.
+  const TOTAL = NEED + SPARES;
+  const picks = closestInShape(req.answer, reviewed, TOTAL);
+  if (picks.length < TOTAL) picks.push(...closestInShape(req.answer, candidates.filter((d) => !picks.includes(d)), TOTAL - picks.length));
+  // Only the 3 shown ones fall back to generic fakes; spares are just fewer if the model came up short.
   if (picks.length < NEED) picks.push(...fallbackDecoys(req.answer, NEED - picks.length, picks));
-  return { decoys: picks.slice(0, NEED), source: "ai" };
+  return { decoys: picks.slice(0, NEED), spares: picks.slice(NEED, TOTAL), source: "ai" };
 }
