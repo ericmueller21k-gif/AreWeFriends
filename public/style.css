@@ -172,6 +172,12 @@ textarea.text-input { min-height: 120px; resize: vertical; }
 .dots button.cur { box-shadow: 0 0 0 3px var(--accent); color: var(--ink); }
 .navrow { display: flex; gap: 10px; margin-top: 14px; }
 .navrow .btn { flex: 1; }
+.real-answer { background: var(--good); color: #0b2a1d; font-weight: 600; font-size: 1.1rem; border-radius: 14px; padding: 12px 16px; margin-top: 4px; }
+.choice.fake { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.choice.fake:disabled { opacity: .85; }
+.swap-ico { opacity: .7; font-size: .95rem; }
+.swaps { font-weight: 700; color: var(--accent); font-size: .9rem; }
+.swaps.none { color: var(--muted); }
 .review-item { background: var(--panel); border-radius: 14px; padding: 12px 14px; margin-bottom: 10px; border-left: 6px solid var(--c); }
 .review-item .q { font-size: .9rem; color: var(--muted); }
 .review-item .a { font-weight: 600; margin-top: 4px; }

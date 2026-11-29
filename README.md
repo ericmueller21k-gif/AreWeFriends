@@ -6,10 +6,11 @@ A party game for the TV: how well do you really know each other?
 2. Up to 8 players join from their phones (scan the QR code, or go to the site and enter the code).
 3. Each player privately answers a question about **themselves** ("In one sentence, describe a time you grew up a little"). Don't like it? Each player can **shuffle** up to 2 times per round; a shuffled-away question can't come back.
 4. The AI (Claude Haiku) writes 3 fake answers per player, copying how that person writes: length, capitalization, slang, punctuation.
-5. Every phone gets everyone else's questions in a shuffled order. Pick which answer is real, go back and change picks, then lock in. No changes after you lock in.
-6. The TV runs a countdown and shows each player's progress. The round ends early if everyone locks in.
-7. A 10-second "Look up at the TV!" countdown, then the TV reveals each player one at a time: question, answers, the real one highlighted, then who voted for what. +1 for each correct guess.
-8. **Explain yourself:** with 4+ players, if everyone gets it right except one person, the TV calls that person out for 10 seconds with their pick.
+5. **Last check:** each player sees the 3 fakes hiding their answer and can tap any that gives them away to swap in one of 5 hidden spares (5 swaps per round, then Done). It doesn't affect scoring.
+6. Every phone gets everyone else's questions in a shuffled order. Pick which answer is real, go back and change picks, then lock in. No changes after you lock in.
+7. The TV runs a countdown and shows each player's progress. The round ends early if everyone locks in.
+8. A 10-second "Look up at the TV!" countdown, then the TV reveals each player one at a time: question, answers, the real one highlighted, then who voted for what. +1 for each correct guess.
+9. **Explain yourself:** with 4+ players, if everyone gets it right except one person, the TV calls that person out for 10 seconds with their pick.
 
 The player-facing screens never mention AI.
 
@@ -19,6 +20,7 @@ The player-facing screens never mention AI.
 |---|---|---|
 | Guess time | 30s per question | Each player gets 30s × (players − 1). 3 players = 60s, 8 players = 210s |
 | Answer time | 90s | Time to answer your own question |
+| Swap time | 30s | The "last check" step after answering. Ends early when everyone taps Done; Off skips it |
 | Rounds | 1 | Up to 5, with new questions each round |
 | Vibe | Mixed | Mixed, Silly, Deep, Throwback, Spicy (cheeky but family-safe) |
 | Auto-advance reveals | On | 30s per reveal; the TV or the VIP's phone can press Next |

@@ -70,9 +70,9 @@ function render() {
     renderedPhase = S.phase;
     clearRevealTimers();
     revealKey = null;
-    ({ lobby: skLobby, prepping: skPrepping, writing: skWriting, generating: skGenerating, guessing: skGuessing, lookup: skLookup, reveal: skReveal, scores: skScores })[S.phase]?.();
+    ({ lobby: skLobby, prepping: skPrepping, writing: skWriting, generating: skGenerating, swapping: skSwapping, guessing: skGuessing, lookup: skLookup, reveal: skReveal, scores: skScores })[S.phase]?.();
   }
-  ({ lobby: upLobby, writing: upTiles, guessing: upTiles, reveal: upReveal })[S.phase]?.();
+  ({ lobby: upLobby, writing: upTiles, swapping: upTiles, guessing: upTiles, reveal: upReveal })[S.phase]?.();
   tick();
 }
 
@@ -134,6 +134,7 @@ function renderTiles(container, players, { mode, showEmpty = false }) {
     let status = p.connected ? "" : "disconnected";
     if (mode === "lobby") status = p.connected ? "ready!" : "disconnected";
     if (mode === "writing") status = p.done ? "✓ answered" : p.connected ? "writing…" : "disconnected";
+    if (mode === "swapping") status = p.done ? "✓ ready" : p.connected ? "checking…" : "disconnected";
     if (mode === "guessing") {
       status = p.done ? "✓ LOCKED IN" : `${p.answered}/${p.total} answered`;
       el.querySelector(".bar i").style.width = `${p.total ? (p.answered / p.total) * 100 : 100}%`;
@@ -190,6 +191,7 @@ function settingsHTML() {
     <label>Rounds <select data-k="rounds">${opt([1, 2, 3, 4, 5], st.rounds)}</select></label>
     <label>Answer time <select data-k="writeSeconds">${opt([45, 60, 90, 120, 180], st.writeSeconds, (v) => `${v}s`)}</select></label>
     <label>Guess time <select data-k="secondsPerQuestion">${opt([15, 20, 30, 45, 60], st.secondsPerQuestion, (v) => `${v}s / question`)}</select></label>
+    <label>Swap time <select data-k="swapSeconds">${opt([0, 15, 30, 45, 60], st.swapSeconds ?? 30, (v) => (v ? `${v}s` : "Off"))}</select></label>
     <label>Auto-advance reveals <select data-k="autoAdvance">${opt(["true", "false"], String(st.autoAdvance), (v) => (v === "true" ? "On" : "Off"))}</select></label>
     <span>→ ${n} players get <b>${st.secondsPerQuestion * (n - 1)}s</b> to guess</span>`;
 }
@@ -224,7 +226,7 @@ function skPrepping() {
   main.innerHTML = `<div class="center"><div class="spinner"></div><h2>Round ${S.round}</h2><p class="sub">Cooking up questions…</p></div>`;
 }
 function skGenerating() {
-  main.innerHTML = `<div class="center"><div class="spinner"></div><h2>Mixing in the fakes…</h2><p class="sub">Your real answers are hiding among some very convincing impostors.</p></div>`;
+  main.innerHTML = `<div class="center"><div class="spinner"></div><h2>Almost ready…</h2><p class="sub">Hang tight.</p></div>`;
 }
 
 // --- Writing ---
@@ -235,6 +237,18 @@ function skWriting() {
     ${timerHTML()}
     <div class="tiles centered" id="tiles"></div>
     <div class="actions"><button class="btn ghost small" id="skipBtn">Skip ahead</button></div>`;
+  $("#skipBtn").onclick = () => send({ t: "skip" });
+  lastBeep = null;
+}
+
+// --- Swap step: each player checks the fakes written about them ---
+function skSwapping() {
+  main.innerHTML = `
+    <h2>Last check</h2>
+    <p class="sub">Look at your phone: these are the fakes hiding your answer. Tap any that give you away to swap it, then hit Done.</p>
+    ${timerHTML()}
+    <div class="tiles centered" id="tiles"></div>
+    <div class="actions"><button class="btn ghost small" id="skipBtn">Start guessing now</button></div>`;
   $("#skipBtn").onclick = () => send({ t: "skip" });
   lastBeep = null;
 }

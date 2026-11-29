@@ -35,9 +35,10 @@ const SPOTLIGHT_LINES = [
 const BANK_READY = 40;
 const FRESH_RATE = 0.3;
 const MAX_SHUFFLES = 2; // per player per round
+const MAX_SWAPS = 5; // fake-answer swaps per player per round (one hidden spare each)
 const COLORS = ["#ff4f79", "#ffb627", "#3ddc97", "#46b1ff", "#b388ff", "#ff7a3d", "#21d4d4", "#f7e04b"];
 
-type Phase = "lobby" | "prepping" | "writing" | "generating" | "guessing" | "lookup" | "reveal" | "scores";
+type Phase = "lobby" | "prepping" | "writing" | "generating" | "swapping" | "guessing" | "lookup" | "reveal" | "scores";
 
 interface Settings {
   secondsPerQuestion: number; // guessing time = this x number of questions each player answers
@@ -45,6 +46,7 @@ interface Settings {
   rounds: number;
   vibe: Vibe;
   autoAdvance: boolean; // reveal screens advance by themselves
+  swapSeconds: number; // time to review/swap the fakes written for you (0 = skip this step)
 }
 
 interface Player {
@@ -68,6 +70,10 @@ interface Item {
   decoys?: string[] | null;
   /** The answer text those decoys were written for (an edited answer needs new ones). */
   decoysFor?: string | null;
+  /** Hidden extra fakes the player can swap in during the swap step. */
+  spares?: string[];
+  swapsUsed?: number;
+  swapDone?: boolean;
 }
 
 interface State {
@@ -102,6 +108,7 @@ const DEFAULT_SETTINGS: Settings = {
   rounds: 1,
   vibe: "mixed",
   autoAdvance: true,
+  swapSeconds: 30,
 };
 
 function rid(len = 16): string {
@@ -334,6 +341,7 @@ export class Room extends DurableObject<Env> {
           rounds: clamp(n.rounds ?? cur.rounds, 1, 5, cur.rounds),
           vibe: VIBES.includes(n.vibe) ? n.vibe : cur.vibe,
           autoAdvance: typeof n.autoAdvance === "boolean" ? n.autoAdvance : cur.autoAdvance,
+          swapSeconds: n.swapSeconds === 0 ? 0 : clamp(n.swapSeconds ?? cur.swapSeconds ?? 30, 10, 120, cur.swapSeconds ?? 30),
         };
         await this.save();
         this.broadcast();
@@ -422,6 +430,30 @@ export class Room extends DurableObject<Env> {
         return;
       }
 
+      case "swap": {
+        // Replace one of the fakes written for you with the next hidden spare. No effect on scoring.
+        if (!pid || s.phase !== "swapping") return;
+        const item = s.items[pid];
+        const idx = Number(msg.index);
+        if (!item?.decoys || item.swapDone || !Number.isInteger(idx) || idx < 0 || idx >= item.decoys.length) return;
+        if ((item.swapsUsed ?? 0) >= MAX_SWAPS || !item.spares?.length) return;
+        item.decoys[idx] = item.spares.shift()!;
+        item.swapsUsed = (item.swapsUsed ?? 0) + 1;
+        await this.save();
+        this.broadcast();
+        return;
+      }
+
+      case "swapDone": {
+        if (!pid || s.phase !== "swapping") return;
+        const item = s.items[pid];
+        if (!item || item.swapDone) return;
+        item.swapDone = true;
+        await this.save();
+        if (!(await this.checkAllDone())) this.broadcast();
+        return;
+      }
+
       case "pick": {
         if (!pid || s.phase !== "guessing" || s.submitted[pid]) return;
         const subj = String(msg.subjectId);
@@ -453,7 +485,7 @@ export class Room extends DurableObject<Env> {
       case "skip": {
         // Host can cut a timer short (e.g. someone wandered off).
         if (!isHost) return;
-        if (s.phase === "writing" || s.phase === "guessing") {
+        if (s.phase === "writing" || s.phase === "swapping" || s.phase === "guessing") {
           s.deadline = null;
           await this.onDeadline();
         }
@@ -477,6 +509,7 @@ export class Room extends DurableObject<Env> {
   private async onDeadline() {
     const s = this.s!;
     if (s.phase === "writing") await this.beginGenerating();
+    else if (s.phase === "swapping") await this.beginGuessing();
     else if (s.phase === "guessing") await this.beginReveal();
     else if (s.phase === "lookup") await this.startResults();
     else if (s.phase === "reveal") await this.advanceReveal();
@@ -582,12 +615,36 @@ export class Room extends DurableObject<Env> {
     if (!this.s || this.s.gen !== gen || this.s.phase !== "generating") return;
 
     for (const it of subjects) {
-      let decoys = it.decoysFor === it.answer ? it.decoys : null;
-      if (!decoys?.length) {
-        decoys = (await generateDecoys(undefined, this.decoyRequest(it))).decoys;
+      if (it.decoysFor !== it.answer || !it.decoys?.length) {
+        const res = await generateDecoys(undefined, this.decoyRequest(it));
+        it.decoys = res.decoys;
+        it.spares = res.spares;
+        it.decoysFor = it.answer;
         s.aiSource = "fallback";
       }
-      const options = shuffle([it.answer!, ...decoys]);
+      it.swapsUsed = 0;
+      it.swapDone = false;
+    }
+
+    if (subjects.length && s.settings.swapSeconds > 0) {
+      // Each player sees the fakes written for them and can swap out any that give them away.
+      s.phase = "swapping";
+      s.phaseStartedAt = Date.now();
+      s.deadline = Date.now() + s.settings.swapSeconds * 1000;
+      await this.save();
+      this.broadcast();
+      return;
+    }
+    await this.beginGuessing();
+  }
+
+  /** Locks in each player's fakes, mixes them with the real answer, and starts guessing. */
+  private async beginGuessing() {
+    const s = this.s!;
+    if (s.phase !== "generating" && s.phase !== "swapping") return;
+    const subjects = Object.values(s.items).filter((it) => it.answer && it.decoys?.length);
+    for (const it of subjects) {
+      const options = shuffle([it.answer!, ...it.decoys!]);
       it.options = options;
       it.correct = options.indexOf(it.answer!);
       (s.history[it.subjectId] ??= []).push({ question: it.question, answer: it.answer! });
@@ -600,6 +657,7 @@ export class Room extends DurableObject<Env> {
     if (maxQuestions === 0) {
       // Nobody answered: skip straight to scores.
       s.phase = "scores";
+      s.deadline = null;
       s.phaseStartedAt = Date.now();
       await this.save();
       this.broadcast();
@@ -640,6 +698,7 @@ export class Room extends DurableObject<Env> {
         // Ignore results for an answer that was edited, or a round that's over.
         if (this.s?.items[pid] !== item || item.answer !== answer) return;
         item.decoys = res.decoys;
+        item.spares = res.spares;
         item.decoysFor = answer;
         if (res.source === "fallback") this.s.aiSource = "fallback";
         await this.save();
@@ -661,6 +720,12 @@ export class Room extends DurableObject<Env> {
       const answered = Object.values(s.items).filter((it) => it.answer).length;
       if (answered > 0 && active.every((p) => s.items[p.id].answer)) {
         await this.beginGenerating();
+        return true;
+      }
+    } else if (s.phase === "swapping") {
+      const active = s.players.filter((p) => connected.has(p.id) && s.items[p.id]?.decoys?.length);
+      if (active.every((p) => s.items[p.id].swapDone)) {
+        await this.beginGuessing();
         return true;
       }
     } else if (s.phase === "guessing") {
@@ -821,6 +886,10 @@ export class Room extends DurableObject<Env> {
     return s.players.map((p) => {
       const base = { id: p.id, name: p.name, color: p.color, score: p.score, roundPoints: p.roundPoints, connected: connected.has(p.id) };
       if (s.phase === "writing") return { ...base, done: !!s.items[p.id]?.answer };
+      if (s.phase === "swapping") {
+        const it = s.items[p.id];
+        return { ...base, done: !it?.decoys?.length || !!it.swapDone };
+      }
       if (s.phase === "guessing") {
         const total = s.orders[p.id]?.length ?? 0;
         const answered = Object.keys(s.picks[p.id] ?? {}).length;
@@ -894,6 +963,19 @@ export class Room extends DurableObject<Env> {
             shuffles: item.shuffles ?? 0,
             maxShuffles: MAX_SHUFFLES,
             rating: s.ratings?.[pid]?.[item.question] ?? 0,
+          }
+        : null;
+    }
+    if (s.phase === "swapping") {
+      const item = s.items[pid];
+      view.swapping = item?.decoys?.length
+        ? {
+            question: item.question,
+            answer: item.answer,
+            fakes: item.decoys,
+            swapsLeft: Math.min(MAX_SWAPS - (item.swapsUsed ?? 0), item.spares?.length ?? 0),
+            maxSwaps: MAX_SWAPS,
+            done: !!item.swapDone,
           }
         : null;
     }
