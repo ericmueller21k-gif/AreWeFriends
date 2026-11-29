@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { fallbackQuestions, generateDecoys, generateQuestions } from "./ai";
 import type { Bank } from "./bank";
-import { VIBES, type Vibe } from "./content";
+import { VIBES, pickDiverse, type Vibe } from "./content";
 
 export interface Env {
   ROOM: DurableObjectNamespace<Room>;
@@ -454,7 +454,7 @@ export class Room extends DurableObject<Env> {
       const fresh = await generateQuestions(this.env.ANTHROPIC_API_KEY, n + 6, vibe, avoid);
       if (fresh) {
         source = "ai";
-        questions = shuffle(fresh).slice(0, n);
+        questions = pickDiverse(shuffle(fresh), n).map((q) => q.text);
         try {
           await bank.add(fresh, vibe);
         } catch (err) {

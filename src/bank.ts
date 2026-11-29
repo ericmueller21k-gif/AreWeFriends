@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { FALLBACK_QUESTIONS, type Vibe } from "./content";
+import { FALLBACK_QUESTIONS, TOPICS, pickDiverse, type TaggedQuestion, type Topic, type Vibe } from "./content";
 import type { Env } from "./room";
 
 /**
@@ -29,18 +29,29 @@ export class Bank extends DurableObject<Env> {
       disabled INTEGER NOT NULL DEFAULT 0
     )`);
     this.sql.exec(`CREATE INDEX IF NOT EXISTS questions_pick ON questions (vibe, disabled, times_used)`);
+    // Many-to-many: a question can have several topic tags.
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS question_tags (
+      question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+      tag TEXT NOT NULL,
+      PRIMARY KEY (question_id, tag)
+    )`);
+    this.sql.exec(`CREATE INDEX IF NOT EXISTS question_tags_tag ON question_tags (tag)`);
     const { n } = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM questions`).one();
-    if (n === 0) for (const q of FALLBACK_QUESTIONS) this.insert(q.text, q.vibe, "seed");
+    if (n === 0) for (const q of FALLBACK_QUESTIONS) this.insert(q, q.vibe, "seed");
   }
 
-  private insert(text: string, vibe: Vibe, source: string) {
+  private insert(q: TaggedQuestion, vibe: Vibe, source: string) {
     this.sql.exec(
       `INSERT OR IGNORE INTO questions (text, vibe, source, created_at) VALUES (?, ?, ?, ?)`,
-      text,
+      q.text,
       vibe,
       source,
       Date.now(),
     );
+    const { id } = this.sql.exec<{ id: number }>(`SELECT id FROM questions WHERE text = ?`, q.text).one();
+    for (const tag of q.tags) {
+      if ((TOPICS as readonly string[]).includes(tag)) this.sql.exec(`INSERT OR IGNORE INTO question_tags (question_id, tag) VALUES (?, ?)`, id, tag);
+    }
   }
 
   /** "mixed" draws from every vibe except spicy; other vibes draw only their own. */
@@ -53,25 +64,29 @@ export class Bank extends DurableObject<Env> {
     return this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM questions WHERE disabled = 0 AND ${f.clause}`, ...f.args).one().n;
   }
 
-  async add(texts: string[], vibe: Vibe, source = "ai"): Promise<void> {
-    for (const t of texts) this.insert(t, vibe, source);
+  async add(questions: TaggedQuestion[], vibe: Vibe, source = "ai"): Promise<void> {
+    for (const q of questions) this.insert(q, vibe, source);
   }
 
-  /** Least-used questions first (random among ties), skipping ones this room already used. */
+  /**
+   * Least-used questions first (random among ties), skipping ones this room already used,
+   * and spreading the picks across different topic tags.
+   */
   async draw(vibe: Vibe, count: number, avoid: string[]): Promise<string[]> {
     const f = this.vibeFilter(vibe);
     const rows = this.sql
-      .exec<{ text: string }>(
-        `SELECT text FROM questions WHERE disabled = 0 AND ${f.clause} ORDER BY times_used ASC, RANDOM() LIMIT ?`,
+      .exec<{ text: string; tags: string | null }>(
+        `SELECT q.text, (SELECT group_concat(tag) FROM question_tags t WHERE t.question_id = q.id) AS tags
+         FROM questions q WHERE q.disabled = 0 AND q.${f.clause} ORDER BY q.times_used ASC, RANDOM() LIMIT ?`,
         ...f.args,
-        count + avoid.length + 10,
+        count * 4 + avoid.length + 10,
       )
       .toArray();
     const skip = new Set(avoid.map((q) => q.toLowerCase()));
-    return rows
-      .map((r) => r.text)
-      .filter((t) => !skip.has(t.toLowerCase()))
-      .slice(0, count);
+    const candidates = rows
+      .filter((r) => !skip.has(r.text.toLowerCase()))
+      .map((r) => ({ text: r.text, tags: (r.tags ? r.tags.split(",") : []) as Topic[] }));
+    return pickDiverse(candidates, count).map((q) => q.text);
   }
 
   async markUsed(texts: string[]): Promise<void> {
@@ -101,7 +116,13 @@ export class Bank extends DurableObject<Env> {
          FROM questions WHERE times_guessed >= 3 ORDER BY fool_rate DESC, times_guessed DESC LIMIT 20`,
       )
       .toArray();
+    const byTag = this.sql
+      .exec(
+        `SELECT t.tag, COUNT(*) AS questions, SUM(q.times_guessed) AS guessed, SUM(q.times_fooled) AS fooled
+         FROM question_tags t JOIN questions q ON q.id = t.question_id GROUP BY t.tag ORDER BY questions DESC`,
+      )
+      .toArray();
     const total = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM questions`).one().n;
-    return { total, byVibe, bestFoolers };
+    return { total, byVibe, byTag, bestFoolers };
   }
 }

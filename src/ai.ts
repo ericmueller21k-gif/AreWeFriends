@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { FALLBACK_QUESTIONS, FALLBACK_DECOYS, type Vibe } from "./content";
+import { FALLBACK_QUESTIONS, FALLBACK_DECOYS, TOPICS, type TaggedQuestion, type Vibe } from "./content";
 
 // Haiku: cheap and fast, which matters because players are waiting on these calls.
 const MODEL = "claude-haiku-5-5";
@@ -25,7 +25,8 @@ What makes a good question:
 - It invites distinctive, specific answers. Avoid yes/no questions, number-only answers, and questions with one obvious answer.
 - It is inclusive and safe to answer in front of family: no questions about sexual history, trauma, health conditions, money, or anything that could humiliate someone.
 - Spread the set across different areas of life: food and drink, habits and routines, opinions and pet peeves, travel and places, work or school, music/movies/TV, friends and family, childhood, hypotheticals, guilty pleasures. Use each area at most once, and don't let one theme (like childhood) dominate even if the vibe leans that way.
-- Address the player as "you". Keep each question under 25 words.`;
+- Address the player as "you". Keep each question under 25 words.
+- Tag each question with 1-3 topic tags that fit it, from this list: ${TOPICS.join(", ")}.`;
 
 const DECOY_SYSTEM = `You write decoy answers for "Are We Friends?", an in-person party game. A player typed a real answer to a question about themselves. Their friends will see the real answer mixed in with your decoys and try to pick the real one. Your job is to make that genuinely hard.
 
@@ -45,7 +46,7 @@ Content rules:
 - If earlier answers from the same player are provided, use them only as extra samples of how this person writes.
 - Keep decoys friendly and appropriate for a party with family present, even if the real answer is edgy.`;
 
-const QuestionsSchema = z.object({ questions: z.array(z.string()) });
+const QuestionsSchema = z.object({ questions: z.array(z.object({ text: z.string(), tags: z.array(z.enum(TOPICS)) })) });
 const DecoysSchema = z.object({ decoys: z.array(z.string()) });
 
 function client(apiKey: string) {
@@ -75,7 +76,7 @@ export function fallbackQuestions(count: number, vibe: Vibe, avoid: string[]): s
 }
 
 /** Asks Haiku for `count` fresh questions. Returns null if there's no key or the call fails. */
-export async function generateQuestions(apiKey: string | undefined, count: number, vibe: Vibe, avoid: string[]): Promise<string[] | null> {
+export async function generateQuestions(apiKey: string | undefined, count: number, vibe: Vibe, avoid: string[]): Promise<TaggedQuestion[] | null> {
   if (!apiKey) return null;
   try {
     const avoidText = avoid.length
@@ -91,12 +92,12 @@ export async function generateQuestions(apiKey: string | undefined, count: numbe
     });
     if (response.stop_reason === "refusal" || !response.parsed_output) throw new Error(`no output (${response.stop_reason})`);
     const seen = new Set(avoid.map((q) => q.toLowerCase()));
-    const qs: string[] = [];
+    const qs: TaggedQuestion[] = [];
     for (const raw of response.parsed_output.questions) {
-      const q = clean(raw).slice(0, 200);
-      if (q && !seen.has(q.toLowerCase())) {
-        seen.add(q.toLowerCase());
-        qs.push(q);
+      const text = clean(raw.text).slice(0, 200);
+      if (text && !seen.has(text.toLowerCase())) {
+        seen.add(text.toLowerCase());
+        qs.push({ text, tags: [...new Set(raw.tags)].slice(0, 3) });
       }
     }
     return qs.length ? qs : null;
