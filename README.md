@@ -9,6 +9,9 @@ A party game for the TV: how well do you really know each other?
 5. Every phone gets everyone else's questions in a shuffled order. Pick which answer is real, go back and change picks, then lock in. No changes after you lock in.
 6. The TV runs a countdown and shows each player's progress. The round ends early if everyone locks in.
 7. The TV reveals each player one at a time: question, answers, the real one highlighted, then who voted for what. +1 for each correct guess.
+8. **Explain yourself:** with 4+ players, if everyone gets it right except one person, the TV calls that person out for 10 seconds with their pick.
+
+The player-facing screens never mention AI.
 
 ## Defaults (all adjustable in the lobby)
 

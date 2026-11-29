@@ -223,7 +223,7 @@ function skPrepping() {
   main.innerHTML = `<div class="center"><div class="spinner"></div><h2>Round ${S.round}</h2><p class="sub">Cooking up questions…</p></div>`;
 }
 function skGenerating() {
-  main.innerHTML = `<div class="center"><div class="spinner"></div><h2>Studying your answers…</h2><p class="sub">The AI is learning how each of you writes and forging some convincing fakes.</p></div>`;
+  main.innerHTML = `<div class="center"><div class="spinner"></div><h2>Mixing in the fakes…</h2><p class="sub">Your real answers are hiding among some very convincing impostors.</p></div>`;
 }
 
 // --- Writing ---
@@ -259,6 +259,28 @@ function upTiles() {
 function clearRevealTimers() {
   revealTimers.forEach(clearTimeout);
   revealTimers = [];
+  document.querySelector(".spotlight")?.remove();
+}
+
+/** "Explain yourself": full-screen call-out of the one player who got it wrong. */
+function showSpotlight(r) {
+  const sp = r.spotlight;
+  const el = document.createElement("div");
+  el.className = "spotlight";
+  el.style.setProperty("--c", sp.color);
+  el.innerHTML = `
+    <div class="sp-card">
+      <div class="sp-siren">🚨</div>
+      <div class="sp-name">${esc(sp.name)}</div>
+      <div class="sp-line">${esc(sp.line)}</div>
+      <div class="sp-q">${esc(r.question)} <span class="muted">(about ${esc(r.subjectName)})</span></div>
+      <div class="sp-row"><div class="sp-label">You picked</div><div class="sp-ans bad">${esc(sp.pick)}</div></div>
+      <div class="sp-row"><div class="sp-label">Everyone else knew</div><div class="sp-ans good">${esc(r.options[r.correct].text)}</div></div>
+      <div class="sp-bar"><i style="animation-duration:${sp.ms}ms"></i></div>
+    </div>`;
+  document.body.appendChild(el);
+  [392, 370, 349, 330].forEach((f, i) => setTimeout(() => beep(f, i === 3 ? 0.6 : 0.25, "sawtooth", 0.07), i * 260));
+  revealTimers.push(setTimeout(() => el.remove(), sp.ms));
 }
 
 function skReveal() {
@@ -336,6 +358,7 @@ function upReveal() {
             ? `Nobody knows ${r.subjectName}?! 😬`
             : `${c} of ${r.guessers} know the real ${r.subjectName}.`;
   });
+  if (r.spotlight) at(tReveal + 3200, () => showSpotlight(r));
 }
 
 // --- Scores ---

@@ -34,10 +34,11 @@ const DECOY_SYSTEM = `You write decoy answers for "Are We Friends?", an in-perso
 Write exactly 3 decoys that this same person could plausibly have typed.
 
 Match the real answer's writing style closely:
-- Length: within a few words of the real answer's word count.
-- Capitalization and punctuation: if they typed all lowercase with no period, so do you. If they used ALL CAPS, exclamation marks, "lol", abbreviations, emoji, or a typo-prone casual style, mirror it.
+- Length: within a couple of words of the real answer's word count. Same sentence shape: if theirs is a fragment, yours are fragments; if theirs is one full sentence, yours are one full sentence.
+- Capitalization and punctuation: if they typed all lowercase with no period, so do you. If they used ALL CAPS, exclamation marks, abbreviations, or a typo-prone casual style, mirror it.
+- Slang and filler: only use slang, filler, or internet-speak (lol, lmao, haha, omg, tbh, ngl, idk, fr, honestly, literally, like) if the real answer uses that exact word. If they didn't write "lol", none of your decoys can contain "lol". If they did, use it the same way.
 - Tone and detail: as specific, vague, funny, or sincere as the real answer. Don't be more polished, clever, or dramatic than the player was.
-- Match their voice, not their exact wording. Don't clone the real answer's sentence frame in every decoy (e.g. if they wrote "honestly probably X lol", don't write "honestly probably Y lol" three times). Vary structure the way one person naturally does from answer to answer, and spread their quirks (fillers, slang, emoji) across the decoys so the real answer doesn't stand out for having more or fewer of them.
+- Same medium and format as the real answer. If they spelled something out in words, you spell it out too. Example: for an emoji question, if they typed the word SKULL instead of the 💀 emoji, write words like FIRE or CRYING LAUGHING, never actual emoji. Only use emoji characters if the real answer contains them. A single word stays a single word, a list stays a list, digits stay digits.
 
 Content rules:
 - Each decoy must be a genuinely different answer (different facts or content), not a paraphrase of the real answer or of each other.
@@ -115,11 +116,39 @@ export interface DecoyRequest {
   earlierAnswers: { question: string; answer: string }[];
 }
 
+const EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}\u{20E3}\u{1F3FB}-\u{1F3FF}]/gu;
+
+/**
+ * Forces a decoy into the real answer's surface format, so formatting never gives the real one away:
+ * no emoji or slang (lol, tbh...) unless the real answer has them, same ALL CAPS / all lowercase,
+ * same ending punctuation.
+ * Returns "" if nothing is left (e.g. a decoy that was only emoji).
+ */
+// Slang/filler a fake must never add unless the real answer used it (a dead giveaway otherwise).
+const FILLERS = ["lol", "lmao", "lmfao", "rofl", "haha", "hahaha", "hehe", "omg", "tbh", "ngl", "idk", "imo", "fr", "smh", "xd", "jk", "literally", "honestly"];
+
+export function matchFormat(real: string, decoy: string): string {
+  let d = decoy;
+  const realWords = new Set(real.toLowerCase().match(/[a-z]+/g) ?? []);
+  for (const f of FILLERS) {
+    if (!realWords.has(f)) d = d.replace(new RegExp(`(^|[\\s,(])${f}\\b[,!.]*`, "gi"), "$1").replace(/\s+/g, " ").trim();
+  }
+  d = d.replace(/^[,\s]+|[,\s]+$/g, "");
+  if (!real.match(EMOJI)) d = d.replace(EMOJI, "").replace(/\s+/g, " ").trim();
+  const letters = real.replace(/[^\p{L}]/gu, "");
+  if (letters.length >= 2 && letters === letters.toUpperCase() && letters !== letters.toLowerCase()) d = d.toUpperCase();
+  else if (letters.length && letters === letters.toLowerCase() && letters !== letters.toUpperCase()) d = d.toLowerCase();
+  const realEnd = real.trim().slice(-1);
+  if (!/[.!?…]/.test(realEnd)) d = d.replace(/(?<!\.)\.$/, "");
+  else if (realEnd === "." && !/[.!?…]$/.test(d)) d += ".";
+  return d.trim();
+}
+
 function fallbackDecoys(answer: string, n: number, exclude: string[]): string[] {
   const lower = new Set([answer, ...exclude].map((s) => s.toLowerCase()));
   const lowercaseStyle = answer === answer.toLowerCase();
   return shuffle(FALLBACK_DECOYS)
-    .map((d) => (lowercaseStyle ? d.toLowerCase() : d))
+    .map((d) => matchFormat(answer, lowercaseStyle ? d.toLowerCase() : d))
     .filter((d) => !lower.has(d.toLowerCase()))
     .slice(0, n);
 }
@@ -153,7 +182,7 @@ export async function generateDecoys(
     const seen = new Set([req.answer.toLowerCase()]);
     const decoys: string[] = [];
     for (const raw of response.parsed_output.decoys) {
-      const d = clean(raw).slice(0, 240);
+      const d = matchFormat(req.answer, clean(raw).slice(0, 240));
       if (d && !seen.has(d.toLowerCase())) {
         seen.add(d.toLowerCase());
         decoys.push(d);

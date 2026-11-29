@@ -186,6 +186,23 @@ textarea.text-input { min-height: 120px; resize: vertical; }
 .player-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
 .player-list .chip { font-size: .9rem; }
 
+/* "Explain yourself" spotlight */
+.spotlight { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 4vh 4vw;
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--c) 30%, #0d0818) 0%, #0d0818 65%); backdrop-filter: blur(10px); animation: spotin .45s ease-out both; font-size: clamp(14px, 1.6vw, 30px); }
+.sp-card { width: min(46em, 100%); text-align: center; }
+.sp-siren { font-size: 3.5em; animation: pulse .8s infinite; }
+.sp-name { display: inline-block; font-size: 3.6em; font-weight: 700; line-height: 1.1; color: #1b1230; background: var(--c); padding: .05em .5em; border-radius: .3em; margin: .1em 0; transform: rotate(-2deg); }
+.sp-line { font-size: 2.6em; font-weight: 700; margin: .25em 0 .5em; }
+.sp-q { font-size: 1.2em; margin-bottom: 1em; }
+.sp-row { display: grid; grid-template-columns: 11em 1fr; gap: 1em; align-items: center; margin: .5em 0; text-align: left; }
+.sp-label { color: var(--muted); text-align: right; font-size: 1em; }
+.sp-ans { padding: .6em 1em; border-radius: var(--radius); font-size: 1.25em; font-weight: 600; }
+.sp-ans.bad { background: var(--bad); color: #fff; }
+.sp-ans.good { background: var(--good); color: #0b2a1d; }
+.sp-bar { height: .4em; background: #ffffff22; border-radius: 9px; overflow: hidden; margin-top: 1.4em; }
+.sp-bar i { display: block; height: 100%; background: var(--c); animation: shrink linear forwards; }
+@keyframes spotin { from { opacity: 0; transform: scale(1.15); } to { opacity: 1; transform: none; } }
+@keyframes shrink { from { width: 100%; } to { width: 0; } }
 @keyframes pop { from { transform: scale(.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes pulse { 50% { transform: scale(1.12); } }

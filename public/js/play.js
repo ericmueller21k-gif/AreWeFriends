@@ -246,7 +246,7 @@ function writing() {
        <div class="counter"><span id="cnt">0</span>/200</div>
        <button class="btn" id="sendBtn" style="width:100%">Submit answer</button>
      </div>
-     <p class="muted center" style="font-size:.9rem">Write it in your own words. The AI will copy your style to make fakes!</p>`,
+     <p class="muted center" style="font-size:.9rem">Write it the way you'd actually say it. Fake answers get mixed in with yours!</p>`,
   );
   syncRating(w.rating);
   if (!changed) return;
@@ -259,8 +259,6 @@ function writing() {
   };
   $("#shuffleBtn").onclick = () => {
     if (left <= 0) return;
-    const warn = `Get a new question? You can't come back to this one.${left === 1 ? " This is your last shuffle this round." : ""}`;
-    if (!confirm(warn)) return;
     $("#shuffleBtn").disabled = true;
     send({ t: "shuffle" });
   };
@@ -274,7 +272,7 @@ function writing() {
 
 function generating() {
   editing = false;
-  setScreen("generating", `<div class="big-msg"><div><div class="spinner"></div>The AI is forging fake answers…<br><span class="muted" style="font-size:1rem">Look at the TV!</span></div></div>`);
+  setScreen("generating", `<div class="big-msg"><div><div class="spinner"></div>Mixing in the fake answers…<br><span class="muted" style="font-size:1rem">Look at the TV!</span></div></div>`);
 }
 
 function guessing() {
@@ -342,8 +340,8 @@ function guessing() {
   $("#nextBtn") && ($("#nextBtn").onclick = () => go(cur + 1));
   $("#submitBtn") &&
     ($("#submitBtn").onclick = () => {
-      const msg = answered < cards.length ? `You skipped ${cards.length - answered}. Lock in anyway? No changes after this.` : "Lock in your answers? No changes after this.";
-      if (confirm(msg)) send({ t: "submit" });
+      $("#submitBtn").disabled = true;
+      send({ t: "submit" });
     });
 }
 function go(i) {
@@ -384,7 +382,10 @@ function reveal() {
       el.innerHTML = `<span class="emoji">🎯</span>You know ${esc(r.subjectName)}! +1`;
       buzz();
     } else {
-      el.innerHTML = `<span class="emoji">🙈</span>Fooled! The real one was:<br><b>${esc(r.options[r.correct].text)}</b>`;
+      el.innerHTML =
+        r.spotlight?.id === S.me
+          ? `<span class="emoji">🚨</span>You're the only one who missed it!<br><b>${esc(r.spotlight.line)}</b><br><span class="muted" style="font-size:1rem">The real one was: ${esc(r.options[r.correct].text)}</span>`
+          : `<span class="emoji">🙈</span>Fooled! The real one was:<br><b>${esc(r.options[r.correct].text)}</b>`;
     }
   }, delay);
 }

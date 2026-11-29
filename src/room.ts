@@ -16,6 +16,19 @@ const MAX_ANSWER = 200;
 const MAX_NAME = 14;
 const IDLE_MS = 3 * 60 * 60 * 1000; // rooms are wiped after 3h without activity
 const REVEAL_MS = 12_000; // auto-advance time per reveal on the TV
+// "Explain yourself": with 4+ players, if exactly one guesser gets it wrong, the TV calls them out.
+const SPOTLIGHT_MIN_PLAYERS = 4;
+const SPOTLIGHT_MS = 10_000;
+const SPOTLIGHT_LINES = [
+  "Explain yourself.",
+  "Care to explain?",
+  "We need to talk.",
+  "Do you even know them?",
+  "The floor is yours.",
+  "Bold choice. Defend it.",
+  "Everyone else got it. Thoughts?",
+  "Interesting. Very interesting.",
+];
 // Question bank: once a vibe has this many saved questions, most rounds reuse them
 // instead of calling the AI. FRESH_RATE of rounds still ask the AI so the bank keeps growing.
 const BANK_READY = 40;
@@ -665,7 +678,34 @@ export class Room extends DurableObject<Env> {
   private setRevealDeadline() {
     const s = this.s!;
     s.phaseStartedAt = Date.now();
-    s.deadline = s.settings.autoAdvance ? Date.now() + REVEAL_MS : null;
+    const extra = this.spotlightFor(s.revealIndex) ? SPOTLIGHT_MS : 0;
+    s.deadline = s.settings.autoAdvance ? Date.now() + REVEAL_MS + extra : null;
+  }
+
+  /** The lone wrong guesser for this reveal, if everyone else got it right and there are 4+ players. */
+  private spotlightFor(index: number) {
+    const s = this.s!;
+    if (s.players.length < SPOTLIGHT_MIN_PLAYERS) return null;
+    const subj = s.revealOrder[index];
+    const item = s.items[subj];
+    if (!item?.options) return null;
+    const guessers = s.players.filter((p) => p.id !== subj);
+    const wrong = guessers.filter((p) => s.picks[p.id]?.[subj] !== item.correct);
+    if (wrong.length !== 1) return null;
+    const who = wrong[0];
+    const pick = s.picks[who.id]?.[subj];
+    if (pick === undefined) return null; // didn't guess at all: not "wrong", just absent
+    // Same line on every screen: derive it from the round and question.
+    let h = s.round;
+    for (const ch of item.question) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return {
+      id: who.id,
+      name: who.name,
+      color: who.color,
+      pick: item.options[pick],
+      line: SPOTLIGHT_LINES[h % SPOTLIGHT_LINES.length],
+      ms: SPOTLIGHT_MS,
+    };
   }
 
   private async advanceReveal() {
@@ -757,6 +797,7 @@ export class Room extends DurableObject<Env> {
       correct: item.correct,
       correctCount: voters[item.correct].length,
       guessers,
+      spotlight: this.spotlightFor(s.revealIndex),
     };
   }
 
