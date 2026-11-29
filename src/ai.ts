@@ -24,7 +24,7 @@ What makes a good question:
 - It can be answered in a few words up to one sentence. Vary the format: some ask for a few words, some for a one-sentence story ("In one sentence, describe...").
 - It invites distinctive, specific answers. Avoid yes/no questions, number-only answers, and questions with one obvious answer.
 - It is inclusive and safe to answer in front of family: no questions about sexual history, trauma, health conditions, money, or anything that could humiliate someone.
-- Each question covers a different topic from the others in the set.
+- Spread the set across different areas of life: food and drink, habits and routines, opinions and pet peeves, travel and places, work or school, music/movies/TV, friends and family, childhood, hypotheticals, guilty pleasures. Use each area at most once, and don't let one theme (like childhood) dominate even if the vibe leans that way.
 - Address the player as "you". Keep each question under 25 words.`;
 
 const DECOY_SYSTEM = `You write decoy answers for "Are We Friends?", an in-person party game. A player typed a real answer to a question about themselves. Their friends will see the real answer mixed in with your decoys and try to pick the real one. Your job is to make that genuinely hard.
@@ -35,6 +35,7 @@ Match the real answer's writing style closely:
 - Length: within a few words of the real answer's word count.
 - Capitalization and punctuation: if they typed all lowercase with no period, so do you. If they used ALL CAPS, exclamation marks, "lol", abbreviations, emoji, or a typo-prone casual style, mirror it.
 - Tone and detail: as specific, vague, funny, or sincere as the real answer. Don't be more polished, clever, or dramatic than the player was.
+- Match their voice, not their exact wording. Don't clone the real answer's sentence frame in every decoy (e.g. if they wrote "honestly probably X lol", don't write "honestly probably Y lol" three times). Vary structure the way one person naturally does from answer to answer, and spread their quirks (fillers, slang, emoji) across the decoys so the real answer doesn't stand out for having more or fewer of them.
 
 Content rules:
 - Each decoy must be a genuinely different answer (different facts or content), not a paraphrase of the real answer or of each other.
@@ -73,29 +74,20 @@ export function fallbackQuestions(count: number, vibe: Vibe, avoid: string[]): s
   return [...fresh, ...rest].slice(0, count);
 }
 
-export async function generateQuestions(
-  apiKey: string | undefined,
-  count: number,
-  vibe: Vibe,
-  avoid: string[],
-): Promise<{ questions: string[]; source: "ai" | "fallback" }> {
-  if (!apiKey) return { questions: fallbackQuestions(count, vibe, avoid), source: "fallback" };
+/** Asks Haiku for `count` fresh questions. Returns null if there's no key or the call fails. */
+export async function generateQuestions(apiKey: string | undefined, count: number, vibe: Vibe, avoid: string[]): Promise<string[] | null> {
+  if (!apiKey) return null;
   try {
     const avoidText = avoid.length
       ? `\n\nThese questions were already used in this game. Don't repeat them or ask about the same topics:\n${avoid.map((q) => `- ${q}`).join("\n")}`
       : "";
     const response = await client(apiKey).messages.parse({
       model: MODEL,
-      max_tokens: 2000,
+      max_tokens: 3000,
       thinking: { type: "disabled" },
       output_config: { effort: "low", format: zodOutputFormat(QuestionsSchema) },
       system: QUESTION_SYSTEM,
-      messages: [
-        {
-          role: "user",
-          content: `Write ${count + 2} questions. Vibe: ${VIBE_GUIDE[vibe]}${avoidText}`,
-        },
-      ],
+      messages: [{ role: "user", content: `Write ${count} questions. Vibe: ${VIBE_GUIDE[vibe]}${avoidText}` }],
     });
     if (response.stop_reason === "refusal" || !response.parsed_output) throw new Error(`no output (${response.stop_reason})`);
     const seen = new Set(avoid.map((q) => q.toLowerCase()));
@@ -107,11 +99,10 @@ export async function generateQuestions(
         qs.push(q);
       }
     }
-    if (qs.length < count) qs.push(...fallbackQuestions(count - qs.length, vibe, [...avoid, ...qs]));
-    return { questions: shuffle(qs).slice(0, count), source: "ai" };
+    return qs.length ? qs : null;
   } catch (err) {
     console.error("generateQuestions failed", err);
-    return { questions: fallbackQuestions(count, vibe, avoid), source: "fallback" };
+    return null;
   }
 }
 
