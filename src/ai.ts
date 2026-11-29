@@ -31,11 +31,13 @@ What makes a good question:
 
 const DECOY_SYSTEM = `You write decoy answers for "Are We Friends?", an in-person party game. A player typed a real answer to a question about themselves. Their friends will see the real answer mixed in with your decoys and try to pick the real one. Your job is to make that genuinely hard.
 
-Write exactly 3 decoys that this same person could plausibly have typed.
+Write exactly 6 decoys that this same person could plausibly have typed. (Only the closest matches get used, so each one must stand on its own.)
 
 Match the real answer's writing style closely:
 - Length: within a couple of words of the real answer's word count. Same sentence shape: if theirs is a fragment, yours are fragments; if theirs is one full sentence, yours are one full sentence.
 - Capitalization and punctuation: if they typed all lowercase with no period, so do you. If they used ALL CAPS, exclamation marks, abbreviations, or a typo-prone casual style, mirror it.
+- No extra detail: don't add explanations, backstory, ages, dates, or reasons the real answer doesn't have. If the real answer is just a name or a couple of words, every decoy is just a name or a couple of words.
+  Example: question "What hobby did you pick up late and end up loving?", real answer "Disc golf". Good decoys: "Pottery", "Bread baking", "Crosswords". Bad decoys: "Pottery, took a class at 40 and never stopped", "Sourdough baking during the pandemic".
 - Slang and filler: only use slang, filler, or internet-speak (lol, lmao, haha, omg, tbh, ngl, idk, fr, honestly, literally, like) if the real answer uses that exact word. If they didn't write "lol", none of your decoys can contain "lol". If they did, use it the same way.
 - Tone and detail: as specific, vague, funny, or sincere as the real answer. Don't be more polished, clever, or dramatic than the player was.
 - Same medium and format as the real answer. If they spelled something out in words, you spell it out too. Example: for an emoji question, if they typed the word SKULL instead of the 💀 emoji, write words like FIRE or CRYING LAUGHING, never actual emoji. Only use emoji characters if the real answer contains them. A single word stays a single word, a list stays a list, digits stay digits.
@@ -144,6 +146,28 @@ export function matchFormat(real: string, decoy: string): string {
   return d.trim();
 }
 
+function wordCount(s: string): number {
+  return s.trim().split(/\s+/).filter(Boolean).length;
+}
+
+/**
+ * Keeps the n decoys whose shape is closest to the real answer: word count first, then
+ * commas and sentence breaks (a two-word answer next to three full sentences is a giveaway).
+ */
+export function closestInShape(real: string, decoys: string[], n: number): string[] {
+  const shape = (s: string) => ({ words: wordCount(s), commas: (s.match(/,/g) ?? []).length, breaks: (s.match(/[.!?]\s+\S/g) ?? []).length });
+  const r = shape(real);
+  const score = (d: string) => {
+    const x = shape(d);
+    return Math.abs(x.words - r.words) / Math.max(2, r.words) + Math.abs(x.commas - r.commas) * 0.75 + Math.abs(x.breaks - r.breaks) + Math.random() * 0.05;
+  };
+  return decoys
+    .map((d) => ({ d, s: score(d) }))
+    .sort((a, b) => a.s - b.s)
+    .slice(0, n)
+    .map((x) => x.d);
+}
+
 function fallbackDecoys(answer: string, n: number, exclude: string[]): string[] {
   const lower = new Set([answer, ...exclude].map((s) => s.toLowerCase()));
   const lowercaseStyle = answer === answer.toLowerCase();
@@ -167,14 +191,14 @@ export async function generateDecoys(
       : "";
     const response = await client(apiKey).messages.parse({
       model: MODEL,
-      max_tokens: 1000,
+      max_tokens: 1500,
       thinking: { type: "disabled" },
       output_config: { effort: "low", format: zodOutputFormat(DecoysSchema) },
       system: DECOY_SYSTEM,
       messages: [
         {
           role: "user",
-          content: `<question>${req.question}</question>\n<real_answer>${req.answer}</real_answer>${earlier}\n\nWrite 3 decoys.`,
+          content: `<question>${req.question}</question>\n<real_answer>${req.answer}</real_answer>${earlier}\n\nThe real answer is ${wordCount(req.answer)} word(s). Write 6 decoys.`,
         },
       ],
     });
@@ -189,7 +213,7 @@ export async function generateDecoys(
       }
     }
     if (decoys.length < NEED) decoys.push(...fallbackDecoys(req.answer, NEED - decoys.length, decoys));
-    return { decoys: decoys.slice(0, NEED), source: "ai" };
+    return { decoys: closestInShape(req.answer, decoys, NEED), source: "ai" };
   } catch (err) {
     console.error("generateDecoys failed", err);
     return { decoys: fallbackDecoys(req.answer, NEED, []), source: "fallback" };
