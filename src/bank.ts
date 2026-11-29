@@ -36,8 +36,9 @@ export class Bank extends DurableObject<Env> {
       PRIMARY KEY (question_id, tag)
     )`);
     this.sql.exec(`CREATE INDEX IF NOT EXISTS question_tags_tag ON question_tags (tag)`);
-    const { n } = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM questions`).one();
-    if (n === 0) for (const q of FALLBACK_QUESTIONS) this.insert(q, q.vibe, "seed");
+    // Built-in questions are synced on every startup (duplicates are ignored),
+    // so questions added to content.ts later land in the bank automatically.
+    for (const q of FALLBACK_QUESTIONS) this.insert(q, q.vibe, "seed");
   }
 
   private insert(q: TaggedQuestion, vibe: Vibe, source: string) {

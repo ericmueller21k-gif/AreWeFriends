@@ -23,6 +23,7 @@ What makes a good question:
 - Friends could plausibly guess the answer, but wouldn't be certain.
 - It can be answered in a few words up to one sentence. Vary the format: some ask for a few words, some for a one-sentence story ("In one sentence, describe...").
 - It invites distinctive, specific answers. Avoid yes/no questions, number-only answers, and questions with one obvious answer.
+- Never about sports in any form (playing, watching, teams, athletes, the gym as a sport). This game has no sports questions.
 - It is inclusive and safe to answer in front of family: no questions about sexual history, trauma, health conditions, money, or anything that could humiliate someone.
 - Spread the set across different areas of life: food and drink, habits and routines, opinions and pet peeves, travel and places, work or school, music/movies/TV, friends and family, childhood, hypotheticals, guilty pleasures. Use each area at most once, and don't let one theme (like childhood) dominate even if the vibe leans that way.
 - Address the player as "you". Keep each question under 25 words.

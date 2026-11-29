@@ -47,7 +47,7 @@ export function pickDiverse(items: TaggedQuestion[], n: number): TaggedQuestion[
 export const FALLBACK_QUESTIONS: { vibe: Vibe; text: string; tags: Topic[] }[] = [
   { vibe: "silly", text: "What's the weirdest food combination you secretly enjoy?", tags: ["food", "guilty-pleasures"] },
   { vibe: "silly", text: "If you had to be a kitchen appliance, which one would you be and why?", tags: ["hypothetical", "personality"] },
-  { vibe: "silly", text: "What would your wrestling entrance song be?", tags: ["hypothetical", "pop-culture"] },
+  { vibe: "silly", text: "What song would play every time you walked into a room?", tags: ["hypothetical", "pop-culture"] },
   { vibe: "silly", text: "What's a completely useless talent you have?", tags: ["quirks"] },
   { vibe: "silly", text: "In a few words, what would your ghost haunt people about?", tags: ["hypothetical", "opinions"] },
   { vibe: "silly", text: "What's the dumbest thing you've ever argued about?", tags: ["opinions", "memories"] },
