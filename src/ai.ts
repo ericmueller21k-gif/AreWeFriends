@@ -31,13 +31,16 @@ What makes a good question:
 
 const DECOY_SYSTEM = `You write decoy answers for "Are We Friends?", an in-person party game. A player typed a real answer to a question about themselves. Their friends will see the real answer mixed in with your decoys and try to pick the real one. Your job is to make that genuinely hard.
 
-Write exactly 3 decoys that this same person could plausibly have typed.
+Write exactly 6 decoys that this same person could plausibly have typed. (Only the closest matches get used, so each one must stand on its own.)
 
 Match the real answer's writing style closely:
-- Length: within a few words of the real answer's word count.
-- Capitalization and punctuation: if they typed all lowercase with no period, so do you. If they used ALL CAPS, exclamation marks, "lol", abbreviations, emoji, or a typo-prone casual style, mirror it.
+- Length: within a couple of words of the real answer's word count. Same sentence shape: if theirs is a fragment, yours are fragments; if theirs is one full sentence, yours are one full sentence.
+- Capitalization and punctuation: if they typed all lowercase with no period, so do you. If they used ALL CAPS, exclamation marks, abbreviations, or a typo-prone casual style, mirror it.
+- No extra detail: don't add explanations, backstory, ages, dates, or reasons the real answer doesn't have. If the real answer is just a name or a couple of words, every decoy is just a name or a couple of words.
+  Example: question "What hobby did you pick up late and end up loving?", real answer "Disc golf". Good decoys: "Pottery", "Bread baking", "Crosswords". Bad decoys: "Pottery, took a class at 40 and never stopped", "Sourdough baking during the pandemic".
+- Slang and filler: only use slang, filler, or internet-speak (lol, lmao, haha, omg, tbh, ngl, idk, fr, honestly, literally, like) if the real answer uses that exact word. If they didn't write "lol", none of your decoys can contain "lol". If they did, use it the same way.
 - Tone and detail: as specific, vague, funny, or sincere as the real answer. Don't be more polished, clever, or dramatic than the player was.
-- Match their voice, not their exact wording. Don't clone the real answer's sentence frame in every decoy (e.g. if they wrote "honestly probably X lol", don't write "honestly probably Y lol" three times). Vary structure the way one person naturally does from answer to answer, and spread their quirks (fillers, slang, emoji) across the decoys so the real answer doesn't stand out for having more or fewer of them.
+- Same medium and format as the real answer. If they spelled something out in words, you spell it out too. Example: for an emoji question, if they typed the word SKULL instead of the 💀 emoji, write words like FIRE or CRYING LAUGHING, never actual emoji. Only use emoji characters if the real answer contains them. A single word stays a single word, a list stays a list, digits stay digits.
 
 Content rules:
 - Each decoy must be a genuinely different answer (different facts or content), not a paraphrase of the real answer or of each other.
@@ -115,11 +118,61 @@ export interface DecoyRequest {
   earlierAnswers: { question: string; answer: string }[];
 }
 
+const EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}\u{20E3}\u{1F3FB}-\u{1F3FF}]/gu;
+
+/**
+ * Forces a decoy into the real answer's surface format, so formatting never gives the real one away:
+ * no emoji or slang (lol, tbh...) unless the real answer has them, same ALL CAPS / all lowercase,
+ * same ending punctuation.
+ * Returns "" if nothing is left (e.g. a decoy that was only emoji).
+ */
+// Slang/filler a fake must never add unless the real answer used it (a dead giveaway otherwise).
+const FILLERS = ["lol", "lmao", "lmfao", "rofl", "haha", "hahaha", "hehe", "omg", "tbh", "ngl", "idk", "imo", "fr", "smh", "xd", "jk", "literally", "honestly"];
+
+export function matchFormat(real: string, decoy: string): string {
+  let d = decoy;
+  const realWords = new Set(real.toLowerCase().match(/[a-z]+/g) ?? []);
+  for (const f of FILLERS) {
+    if (!realWords.has(f)) d = d.replace(new RegExp(`(^|[\\s,(])${f}\\b[,!.]*`, "gi"), "$1").replace(/\s+/g, " ").trim();
+  }
+  d = d.replace(/^[,\s]+|[,\s]+$/g, "");
+  if (!real.match(EMOJI)) d = d.replace(EMOJI, "").replace(/\s+/g, " ").trim();
+  const letters = real.replace(/[^\p{L}]/gu, "");
+  if (letters.length >= 2 && letters === letters.toUpperCase() && letters !== letters.toLowerCase()) d = d.toUpperCase();
+  else if (letters.length && letters === letters.toLowerCase() && letters !== letters.toUpperCase()) d = d.toLowerCase();
+  const realEnd = real.trim().slice(-1);
+  if (!/[.!?…]/.test(realEnd)) d = d.replace(/(?<!\.)\.$/, "");
+  else if (realEnd === "." && !/[.!?…]$/.test(d)) d += ".";
+  return d.trim();
+}
+
+function wordCount(s: string): number {
+  return s.trim().split(/\s+/).filter(Boolean).length;
+}
+
+/**
+ * Keeps the n decoys whose shape is closest to the real answer: word count first, then
+ * commas and sentence breaks (a two-word answer next to three full sentences is a giveaway).
+ */
+export function closestInShape(real: string, decoys: string[], n: number): string[] {
+  const shape = (s: string) => ({ words: wordCount(s), commas: (s.match(/,/g) ?? []).length, breaks: (s.match(/[.!?]\s+\S/g) ?? []).length });
+  const r = shape(real);
+  const score = (d: string) => {
+    const x = shape(d);
+    return Math.abs(x.words - r.words) / Math.max(2, r.words) + Math.abs(x.commas - r.commas) * 0.75 + Math.abs(x.breaks - r.breaks) + Math.random() * 0.05;
+  };
+  return decoys
+    .map((d) => ({ d, s: score(d) }))
+    .sort((a, b) => a.s - b.s)
+    .slice(0, n)
+    .map((x) => x.d);
+}
+
 function fallbackDecoys(answer: string, n: number, exclude: string[]): string[] {
   const lower = new Set([answer, ...exclude].map((s) => s.toLowerCase()));
   const lowercaseStyle = answer === answer.toLowerCase();
   return shuffle(FALLBACK_DECOYS)
-    .map((d) => (lowercaseStyle ? d.toLowerCase() : d))
+    .map((d) => matchFormat(answer, lowercaseStyle ? d.toLowerCase() : d))
     .filter((d) => !lower.has(d.toLowerCase()))
     .slice(0, n);
 }
@@ -138,14 +191,14 @@ export async function generateDecoys(
       : "";
     const response = await client(apiKey).messages.parse({
       model: MODEL,
-      max_tokens: 1000,
+      max_tokens: 1500,
       thinking: { type: "disabled" },
       output_config: { effort: "low", format: zodOutputFormat(DecoysSchema) },
       system: DECOY_SYSTEM,
       messages: [
         {
           role: "user",
-          content: `<question>${req.question}</question>\n<real_answer>${req.answer}</real_answer>${earlier}\n\nWrite 3 decoys.`,
+          content: `<question>${req.question}</question>\n<real_answer>${req.answer}</real_answer>${earlier}\n\nThe real answer is ${wordCount(req.answer)} word(s). Write 6 decoys.`,
         },
       ],
     });
@@ -153,14 +206,14 @@ export async function generateDecoys(
     const seen = new Set([req.answer.toLowerCase()]);
     const decoys: string[] = [];
     for (const raw of response.parsed_output.decoys) {
-      const d = clean(raw).slice(0, 240);
+      const d = matchFormat(req.answer, clean(raw).slice(0, 240));
       if (d && !seen.has(d.toLowerCase())) {
         seen.add(d.toLowerCase());
         decoys.push(d);
       }
     }
     if (decoys.length < NEED) decoys.push(...fallbackDecoys(req.answer, NEED - decoys.length, decoys));
-    return { decoys: decoys.slice(0, NEED), source: "ai" };
+    return { decoys: closestInShape(req.answer, decoys, NEED), source: "ai" };
   } catch (err) {
     console.error("generateDecoys failed", err);
     return { decoys: fallbackDecoys(req.answer, NEED, []), source: "fallback" };

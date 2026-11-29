@@ -15,7 +15,21 @@ const MAX_PLAYERS = 8;
 const MAX_ANSWER = 200;
 const MAX_NAME = 14;
 const IDLE_MS = 3 * 60 * 60 * 1000; // rooms are wiped after 3h without activity
-const REVEAL_MS = 12_000; // auto-advance time per reveal on the TV
+const REVEAL_MS = 30_000; // auto-advance time per reveal on the TV (the TV/VIP can press Next sooner)
+const LOOKUP_MS = 10_000; // "Look up at the TV!" countdown between guessing and the results
+// "Explain yourself": with 4+ players, if exactly one guesser gets it wrong, the TV calls them out.
+const SPOTLIGHT_MIN_PLAYERS = 4;
+const SPOTLIGHT_MS = 10_000;
+const SPOTLIGHT_LINES = [
+  "Explain yourself.",
+  "Care to explain?",
+  "We need to talk.",
+  "Do you even know them?",
+  "The floor is yours.",
+  "Bold choice. Defend it.",
+  "Everyone else got it. Thoughts?",
+  "Interesting. Very interesting.",
+];
 // Question bank: once a vibe has this many saved questions, most rounds reuse them
 // instead of calling the AI. FRESH_RATE of rounds still ask the AI so the bank keeps growing.
 const BANK_READY = 40;
@@ -23,7 +37,7 @@ const FRESH_RATE = 0.3;
 const MAX_SHUFFLES = 2; // per player per round
 const COLORS = ["#ff4f79", "#ffb627", "#3ddc97", "#46b1ff", "#b388ff", "#ff7a3d", "#21d4d4", "#f7e04b"];
 
-type Phase = "lobby" | "prepping" | "writing" | "generating" | "guessing" | "reveal" | "scores";
+type Phase = "lobby" | "prepping" | "writing" | "generating" | "guessing" | "lookup" | "reveal" | "scores";
 
 interface Settings {
   secondsPerQuestion: number; // guessing time = this x number of questions each player answers
@@ -423,7 +437,8 @@ export class Room extends DurableObject<Env> {
 
       case "next": {
         if (!isHost) return;
-        if (s.phase === "reveal") await this.advanceReveal();
+        if (s.phase === "lookup") await this.startResults();
+        else if (s.phase === "reveal") await this.advanceReveal();
         else if (s.phase === "scores") await this.afterScores();
         return;
       }
@@ -456,6 +471,7 @@ export class Room extends DurableObject<Env> {
     const s = this.s!;
     if (s.phase === "writing") await this.beginGenerating();
     else if (s.phase === "guessing") await this.beginReveal();
+    else if (s.phase === "lookup") await this.startResults();
     else if (s.phase === "reveal") await this.advanceReveal();
     else await this.save();
   }
@@ -623,9 +639,10 @@ export class Room extends DurableObject<Env> {
     for (const p of s.players) s.submitted[p.id] = true;
     s.revealOrder = shuffle(Object.values(s.items).filter((it) => it.options).map((it) => it.subjectId));
     s.revealIndex = 0;
-    s.phase = "reveal";
-    this.awardReveal(0);
-    this.setRevealDeadline();
+    // Short "look up at the TV" countdown first, then the results start.
+    s.phase = "lookup";
+    s.phaseStartedAt = Date.now();
+    s.deadline = Date.now() + LOOKUP_MS;
     await this.save();
     this.broadcast();
 
@@ -649,6 +666,17 @@ export class Room extends DurableObject<Env> {
     }
   }
 
+  private async startResults() {
+    const s = this.s!;
+    if (s.phase !== "lookup") return;
+    s.phase = "reveal";
+    s.revealIndex = 0;
+    this.awardReveal(0);
+    this.setRevealDeadline();
+    await this.save();
+    this.broadcast();
+  }
+
   private awardReveal(index: number) {
     const s = this.s!;
     const subj = s.revealOrder[index];
@@ -665,7 +693,34 @@ export class Room extends DurableObject<Env> {
   private setRevealDeadline() {
     const s = this.s!;
     s.phaseStartedAt = Date.now();
+    // The 30s window already covers the 10s "Explain yourself" call-out.
     s.deadline = s.settings.autoAdvance ? Date.now() + REVEAL_MS : null;
+  }
+
+  /** The lone wrong guesser for this reveal, if everyone else got it right and there are 4+ players. */
+  private spotlightFor(index: number) {
+    const s = this.s!;
+    if (s.players.length < SPOTLIGHT_MIN_PLAYERS) return null;
+    const subj = s.revealOrder[index];
+    const item = s.items[subj];
+    if (!item?.options) return null;
+    const guessers = s.players.filter((p) => p.id !== subj);
+    const wrong = guessers.filter((p) => s.picks[p.id]?.[subj] !== item.correct);
+    if (wrong.length !== 1) return null;
+    const who = wrong[0];
+    const pick = s.picks[who.id]?.[subj];
+    if (pick === undefined) return null; // didn't guess at all: not "wrong", just absent
+    // Same line on every screen: derive it from the round and question.
+    let h = s.round;
+    for (const ch of item.question) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return {
+      id: who.id,
+      name: who.name,
+      color: who.color,
+      pick: item.options[pick],
+      line: SPOTLIGHT_LINES[h % SPOTLIGHT_LINES.length],
+      ms: SPOTLIGHT_MS,
+    };
   }
 
   private async advanceReveal() {
@@ -757,6 +812,7 @@ export class Room extends DurableObject<Env> {
       correct: item.correct,
       correctCount: voters[item.correct].length,
       guessers,
+      spotlight: this.spotlightFor(s.revealIndex),
     };
   }
 

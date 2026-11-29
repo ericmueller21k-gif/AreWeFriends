@@ -70,9 +70,10 @@ function render() {
     renderedPhase = S.phase;
     clearRevealTimers();
     revealKey = null;
-    ({ lobby: skLobby, prepping: skPrepping, writing: skWriting, generating: skGenerating, guessing: skGuessing, reveal: skReveal, scores: skScores })[S.phase]?.();
+    ({ lobby: skLobby, prepping: skPrepping, writing: skWriting, generating: skGenerating, guessing: skGuessing, lookup: skLookup, reveal: skReveal, scores: skScores })[S.phase]?.();
   }
   ({ lobby: upLobby, writing: upTiles, guessing: upTiles, reveal: upReveal })[S.phase]?.();
+  tick();
 }
 
 function timerHTML() {
@@ -223,7 +224,7 @@ function skPrepping() {
   main.innerHTML = `<div class="center"><div class="spinner"></div><h2>Round ${S.round}</h2><p class="sub">Cooking up questions…</p></div>`;
 }
 function skGenerating() {
-  main.innerHTML = `<div class="center"><div class="spinner"></div><h2>Studying your answers…</h2><p class="sub">The AI is learning how each of you writes and forging some convincing fakes.</p></div>`;
+  main.innerHTML = `<div class="center"><div class="spinner"></div><h2>Mixing in the fakes…</h2><p class="sub">Your real answers are hiding among some very convincing impostors.</p></div>`;
 }
 
 // --- Writing ---
@@ -255,10 +256,45 @@ function upTiles() {
   renderTiles($("#tiles"), S.players, { mode });
 }
 
+// --- "Look up at the TV!" countdown before results ---
+function skLookup() {
+  main.innerHTML = `
+    <h2 style="font-size:3.2em">👀 Look up at the TV!</h2>
+    <p class="sub">Phones down. The results are about to start.</p>
+    ${timerHTML()}
+    <div class="actions"><button class="btn ghost small" id="skipBtn">Start now</button></div>`;
+  $("#skipBtn").onclick = () => send({ t: "next" });
+  lastBeep = null;
+  beep(660, 0.15);
+  setTimeout(() => beep(880, 0.2), 160);
+}
+
 // --- Reveal ---
 function clearRevealTimers() {
   revealTimers.forEach(clearTimeout);
   revealTimers = [];
+  document.querySelector(".spotlight")?.remove();
+}
+
+/** "Explain yourself": full-screen call-out of the one player who got it wrong. */
+function showSpotlight(r) {
+  const sp = r.spotlight;
+  const el = document.createElement("div");
+  el.className = "spotlight";
+  el.style.setProperty("--c", sp.color);
+  el.innerHTML = `
+    <div class="sp-card">
+      <div class="sp-siren">🚨</div>
+      <div class="sp-name">${esc(sp.name)}</div>
+      <div class="sp-line">${esc(sp.line)}</div>
+      <div class="sp-q">${esc(r.question)} <span class="muted">(about ${esc(r.subjectName)})</span></div>
+      <div class="sp-row"><div class="sp-label">You picked</div><div class="sp-ans bad">${esc(sp.pick)}</div></div>
+      <div class="sp-row"><div class="sp-label">Everyone else knew</div><div class="sp-ans good">${esc(r.options[r.correct].text)}</div></div>
+      <div class="sp-bar"><i style="animation-duration:${sp.ms}ms"></i></div>
+    </div>`;
+  document.body.appendChild(el);
+  [392, 370, 349, 330].forEach((f, i) => setTimeout(() => beep(f, i === 3 ? 0.6 : 0.25, "sawtooth", 0.07), i * 260));
+  revealTimers.push(setTimeout(() => el.remove(), sp.ms));
 }
 
 function skReveal() {
@@ -336,6 +372,7 @@ function upReveal() {
             ? `Nobody knows ${r.subjectName}?! 😬`
             : `${c} of ${r.guessers} know the real ${r.subjectName}.`;
   });
+  if (r.spotlight) at(tReveal + 3200, () => showSpotlight(r));
 }
 
 // --- Scores ---

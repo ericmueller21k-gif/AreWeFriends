@@ -19,7 +19,7 @@ export default {
         const code = makeCode();
         const stub = env.ROOM.get(env.ROOM.idFromName(code));
         const res = await stub.fetch("https://room/init", { method: "POST", body: JSON.stringify({ code }) });
-        if (res.ok) return Response.json({ code, ai: !!env.ANTHROPIC_API_KEY });
+        if (res.ok) return Response.json({ code });
       }
       return Response.json({ error: "Could not allocate a room code. Try again." }, { status: 503 });
     }
