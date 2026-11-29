@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { FALLBACK_QUESTIONS, FALLBACK_DECOYS, type Vibe } from "./content";
+import { BUILTIN_QUESTIONS, FALLBACK_DECOYS, TOPICS, type TaggedQuestion, type Vibe } from "./content";
 
 // Haiku: cheap and fast, which matters because players are waiting on these calls.
 const MODEL = "claude-haiku-5-5";
@@ -23,9 +23,11 @@ What makes a good question:
 - Friends could plausibly guess the answer, but wouldn't be certain.
 - It can be answered in a few words up to one sentence. Vary the format: some ask for a few words, some for a one-sentence story ("In one sentence, describe...").
 - It invites distinctive, specific answers. Avoid yes/no questions, number-only answers, and questions with one obvious answer.
+- Never about sports in any form (playing, watching, teams, athletes, the gym as a sport). This game has no sports questions.
 - It is inclusive and safe to answer in front of family: no questions about sexual history, trauma, health conditions, money, or anything that could humiliate someone.
-- Each question covers a different topic from the others in the set.
-- Address the player as "you". Keep each question under 25 words.`;
+- Spread the set across different areas of life: food and drink, habits and routines, opinions and pet peeves, travel and places, work or school, music/movies/TV, friends and family, childhood, hypotheticals, guilty pleasures. Use each area at most once, and don't let one theme (like childhood) dominate even if the vibe leans that way.
+- Address the player as "you". Keep each question under 25 words.
+- Tag each question with 1-3 topic tags that fit it, from this list: ${TOPICS.join(", ")}.`;
 
 const DECOY_SYSTEM = `You write decoy answers for "Are We Friends?", an in-person party game. A player typed a real answer to a question about themselves. Their friends will see the real answer mixed in with your decoys and try to pick the real one. Your job is to make that genuinely hard.
 
@@ -35,6 +37,7 @@ Match the real answer's writing style closely:
 - Length: within a few words of the real answer's word count.
 - Capitalization and punctuation: if they typed all lowercase with no period, so do you. If they used ALL CAPS, exclamation marks, "lol", abbreviations, emoji, or a typo-prone casual style, mirror it.
 - Tone and detail: as specific, vague, funny, or sincere as the real answer. Don't be more polished, clever, or dramatic than the player was.
+- Match their voice, not their exact wording. Don't clone the real answer's sentence frame in every decoy (e.g. if they wrote "honestly probably X lol", don't write "honestly probably Y lol" three times). Vary structure the way one person naturally does from answer to answer, and spread their quirks (fillers, slang, emoji) across the decoys so the real answer doesn't stand out for having more or fewer of them.
 
 Content rules:
 - Each decoy must be a genuinely different answer (different facts or content), not a paraphrase of the real answer or of each other.
@@ -44,7 +47,7 @@ Content rules:
 - If earlier answers from the same player are provided, use them only as extra samples of how this person writes.
 - Keep decoys friendly and appropriate for a party with family present, even if the real answer is edgy.`;
 
-const QuestionsSchema = z.object({ questions: z.array(z.string()) });
+const QuestionsSchema = z.object({ questions: z.array(z.object({ text: z.string(), tags: z.array(z.enum(TOPICS)) })) });
 const DecoysSchema = z.object({ decoys: z.array(z.string()) });
 
 function client(apiKey: string) {
@@ -67,51 +70,41 @@ function shuffle<T>(arr: T[]): T[] {
 /** Fallback questions from the built-in bank, avoiding ones already used. */
 export function fallbackQuestions(count: number, vibe: Vibe, avoid: string[]): string[] {
   const used = new Set(avoid.map((q) => q.toLowerCase()));
-  const pool = shuffle(FALLBACK_QUESTIONS.filter((q) => vibe === "mixed" || q.vibe === vibe || q.vibe === "mixed"));
+  const pool = shuffle(BUILTIN_QUESTIONS.filter((q) => vibe === "mixed" || q.vibe === vibe || q.vibe === "mixed"));
   const fresh = pool.filter((q) => !used.has(q.text.toLowerCase())).map((q) => q.text);
-  const rest = shuffle(FALLBACK_QUESTIONS.map((q) => q.text)).filter((q) => !fresh.includes(q));
+  const rest = shuffle(BUILTIN_QUESTIONS.map((q) => q.text)).filter((q) => !fresh.includes(q));
   return [...fresh, ...rest].slice(0, count);
 }
 
-export async function generateQuestions(
-  apiKey: string | undefined,
-  count: number,
-  vibe: Vibe,
-  avoid: string[],
-): Promise<{ questions: string[]; source: "ai" | "fallback" }> {
-  if (!apiKey) return { questions: fallbackQuestions(count, vibe, avoid), source: "fallback" };
+/** Asks Haiku for `count` fresh questions. Returns null if there's no key or the call fails. */
+export async function generateQuestions(apiKey: string | undefined, count: number, vibe: Vibe, avoid: string[]): Promise<TaggedQuestion[] | null> {
+  if (!apiKey) return null;
   try {
     const avoidText = avoid.length
       ? `\n\nThese questions were already used in this game. Don't repeat them or ask about the same topics:\n${avoid.map((q) => `- ${q}`).join("\n")}`
       : "";
     const response = await client(apiKey).messages.parse({
       model: MODEL,
-      max_tokens: 2000,
+      max_tokens: 3000,
       thinking: { type: "disabled" },
       output_config: { effort: "low", format: zodOutputFormat(QuestionsSchema) },
       system: QUESTION_SYSTEM,
-      messages: [
-        {
-          role: "user",
-          content: `Write ${count + 2} questions. Vibe: ${VIBE_GUIDE[vibe]}${avoidText}`,
-        },
-      ],
+      messages: [{ role: "user", content: `Write ${count} questions. Vibe: ${VIBE_GUIDE[vibe]}${avoidText}` }],
     });
     if (response.stop_reason === "refusal" || !response.parsed_output) throw new Error(`no output (${response.stop_reason})`);
     const seen = new Set(avoid.map((q) => q.toLowerCase()));
-    const qs: string[] = [];
+    const qs: TaggedQuestion[] = [];
     for (const raw of response.parsed_output.questions) {
-      const q = clean(raw).slice(0, 200);
-      if (q && !seen.has(q.toLowerCase())) {
-        seen.add(q.toLowerCase());
-        qs.push(q);
+      const text = clean(raw.text).slice(0, 200);
+      if (text && !seen.has(text.toLowerCase())) {
+        seen.add(text.toLowerCase());
+        qs.push({ text, tags: [...new Set(raw.tags)].slice(0, 3) });
       }
     }
-    if (qs.length < count) qs.push(...fallbackQuestions(count - qs.length, vibe, [...avoid, ...qs]));
-    return { questions: shuffle(qs).slice(0, count), source: "ai" };
+    return qs.length ? qs : null;
   } catch (err) {
     console.error("generateQuestions failed", err);
-    return { questions: fallbackQuestions(count, vibe, avoid), source: "fallback" };
+    return null;
   }
 }
 

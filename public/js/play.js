@@ -188,19 +188,40 @@ function prepping() {
   setScreen("prepping", `<div class="big-msg"><div><div class="spinner"></div>Round ${S.round}: getting your question ready…</div></div>`);
 }
 
+/** 👍/👎 buttons. Updated in place so tapping them never wipes what you're typing. */
+function rateRow(label) {
+  return `<div class="rate"><span class="muted">${label}</span>
+    <button data-rate="1" aria-label="Good question">👍</button>
+    <button data-rate="-1" aria-label="Bad question">👎</button></div>`;
+}
+function syncRating(value) {
+  screen.querySelectorAll("[data-rate]").forEach((b) => {
+    const v = Number(b.dataset.rate);
+    b.classList.toggle("on", v === value);
+    b.onclick = () => send({ t: "rate", value: v === value ? 0 : v });
+  });
+}
+
+let draftQuestion = null;
 function writing() {
   const w = S.writing;
   if (!w) {
     setScreen("writing:none", `<div class="big-msg"><div><span class="emoji">⏳</span>Hang tight, others are answering.</div></div>`);
     return;
   }
+  if (w.question !== draftQuestion) {
+    // New question (new round or shuffled): start a fresh answer.
+    draftQuestion = w.question;
+    draft = "";
+    editing = false;
+  }
   if (w.answer && !editing) {
     setScreen(
-      `writing:done:${w.answer}`,
+      `writing:done:${w.question}:${w.answer}`,
       `<div class="qcard"><div class="question">${esc(w.question)}</div>
          <div class="muted" style="font-size:.9rem">Your answer</div>
          <div style="font-size:1.2rem;font-weight:600;margin:4px 0 16px">${esc(w.answer)}</div>
-         <button class="btn ghost small" id="editBtn">Edit</button></div>
+         <div class="tools"><button class="btn ghost small" id="editBtn">Edit</button>${rateRow("Rate this question")}</div></div>
        <div class="big-msg"><div><span class="emoji">✅</span>Got it! Waiting for everyone else…</div></div>`,
     ) && ($("#editBtn").onclick = () => {
       editing = true;
@@ -208,19 +229,26 @@ function writing() {
       renderKey = null;
       writing();
     });
+    syncRating(w.rating);
     return;
   }
+  const left = w.maxShuffles - w.shuffles;
   const changed = setScreen(
-    `writing:edit:${w.question}`,
+    `writing:edit:${w.question}:${w.shuffles}`,
     `<div class="qcard">
        <div class="about" style="--c:var(--accent)">About you</div>
        <div class="question">${esc(w.question)}</div>
+       <div class="tools">
+         <button class="btn ghost small" id="shuffleBtn" ${left <= 0 ? "disabled" : ""}>🔀 Shuffle ${w.shuffles}/${w.maxShuffles}</button>
+         ${rateRow("")}
+       </div>
        <textarea id="answer" class="text-input" maxlength="200" placeholder="Type how you'd actually say it…"></textarea>
        <div class="counter"><span id="cnt">0</span>/200</div>
        <button class="btn" id="sendBtn" style="width:100%">Submit answer</button>
      </div>
      <p class="muted center" style="font-size:.9rem">Write it in your own words. The AI will copy your style to make fakes!</p>`,
   );
+  syncRating(w.rating);
   if (!changed) return;
   const ta = $("#answer");
   ta.value = draft;
@@ -228,6 +256,13 @@ function writing() {
   ta.oninput = () => {
     draft = ta.value;
     $("#cnt").textContent = ta.value.length;
+  };
+  $("#shuffleBtn").onclick = () => {
+    if (left <= 0) return;
+    const warn = `Get a new question? You can't come back to this one.${left === 1 ? " This is your last shuffle this round." : ""}`;
+    if (!confirm(warn)) return;
+    $("#shuffleBtn").disabled = true;
+    send({ t: "shuffle" });
   };
   $("#sendBtn").onclick = () => {
     const text = ta.value.trim();
@@ -329,9 +364,11 @@ function reveal() {
     `<div class="qcard" style="--c:${r.subjectColor}">
         <div class="about">About ${aboutMe ? "you" : esc(r.subjectName)}</div>
         <div class="question">${esc(r.question)}</div>
+        ${rateRow("Good question?")}
       </div>
       <div class="big-msg"><div id="result"><span class="emoji">📺</span>Eyes on the TV…</div></div>`,
   );
+  syncRating(S.myRating ?? 0);
   if (!changed || revealShownKey === key) return;
   revealShownKey = key;
   // Hold the verdict until the TV has revealed it.

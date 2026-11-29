@@ -1,5 +1,6 @@
 import type { Env } from "./room";
 export { Room } from "./room";
+export { Bank } from "./bank";
 
 // No I/O/0/1 so codes are easy to read off a TV.
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -21,6 +22,11 @@ export default {
         if (res.ok) return Response.json({ code, ai: !!env.ANTHROPIC_API_KEY });
       }
       return Response.json({ error: "Could not allocate a room code. Try again." }, { status: 503 });
+    }
+
+    if (url.pathname === "/api/bank/stats") {
+      const stats = await env.BANK.get(env.BANK.idFromName("global")).stats();
+      return Response.json(stats);
     }
 
     const m = url.pathname.match(/^\/api\/room\/([A-Za-z]{4})\/(ws|info)$/);

@@ -1,9 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
-import { generateDecoys, generateQuestions } from "./ai";
-import { VIBES, type Vibe } from "./content";
+import { fallbackQuestions, generateDecoys, generateQuestions } from "./ai";
+import type { Bank } from "./bank";
+import { VIBES, pickDiverse, type Vibe } from "./content";
 
 export interface Env {
   ROOM: DurableObjectNamespace<Room>;
+  BANK: DurableObjectNamespace<Bank>;
   ASSETS: Fetcher;
   ANTHROPIC_API_KEY?: string;
 }
@@ -14,6 +16,11 @@ const MAX_ANSWER = 200;
 const MAX_NAME = 14;
 const IDLE_MS = 3 * 60 * 60 * 1000; // rooms are wiped after 3h without activity
 const REVEAL_MS = 12_000; // auto-advance time per reveal on the TV
+// Question bank: once a vibe has this many saved questions, most rounds reuse them
+// instead of calling the AI. FRESH_RATE of rounds still ask the AI so the bank keeps growing.
+const BANK_READY = 40;
+const FRESH_RATE = 0.3;
+const MAX_SHUFFLES = 2; // per player per round
 const COLORS = ["#ff4f79", "#ffb627", "#3ddc97", "#46b1ff", "#b388ff", "#ff7a3d", "#21d4d4", "#f7e04b"];
 
 type Phase = "lobby" | "prepping" | "writing" | "generating" | "guessing" | "reveal" | "scores";
@@ -42,6 +49,7 @@ interface Item {
   answer: string | null;
   options: string[] | null;
   correct: number;
+  shuffles: number;
 }
 
 interface State {
@@ -62,8 +70,10 @@ interface State {
   revealIndex: number;
   phaseStartedAt: number;
   deadline: number | null;
-  aiSource: "ai" | "fallback" | null;
+  aiSource: "ai" | "bank" | "fallback" | null;
   gen: number;
+  /** playerId -> question text -> 1 (👍) or -1 (👎). Kept for the whole room so votes aren't double-counted. */
+  ratings: Record<string, Record<string, 1 | -1>>;
 }
 
 type Attachment = { role: "tv" } | { role: "player"; pid: string } | { role: "none" };
@@ -97,6 +107,7 @@ function clamp(n: unknown, lo: number, hi: number, fallback: number): number {
 
 export class Room extends DurableObject<Env> {
   private s: State | null = null;
+  private shuffling = new Set<string>(); // guards against double-taps while a new question loads
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -135,6 +146,7 @@ export class Room extends DurableObject<Env> {
         deadline: null,
         aiSource: null,
         gen: 0,
+        ratings: {},
       };
       await this.save();
       return Response.json({ code });
@@ -231,6 +243,7 @@ export class Room extends DurableObject<Env> {
 
   private async handle(ws: WebSocket, att: Attachment, msg: any) {
     const s = this.s!;
+    s.ratings ??= {};
     const isTv = att.role === "tv";
     const pid = att.role === "player" ? att.pid : null;
     const isHost = isTv || (pid !== null && pid === this.vipId());
@@ -333,6 +346,61 @@ export class Room extends DurableObject<Env> {
         return;
       }
 
+      case "shuffle": {
+        // Swap your question for a new one (max 2 per round). The old one is gone for good.
+        if (!pid || s.phase !== "writing" || this.shuffling.has(pid)) return;
+        const item = s.items[pid];
+        if (!item || (item.shuffles ?? 0) >= MAX_SHUFFLES) return;
+        this.shuffling.add(pid);
+        try {
+          const old = item.question;
+          let next: string | undefined;
+          try {
+            next = (await this.bank().draw(s.settings.vibe, 1, s.usedQuestions))[0];
+          } catch (err) {
+            console.error("bank draw failed", err);
+          }
+          next ??= fallbackQuestions(1, s.settings.vibe, s.usedQuestions)[0];
+          if (!next || this.s !== s || s.phase !== "writing" || s.items[pid] !== item) return;
+          item.question = next;
+          item.shuffles = (item.shuffles ?? 0) + 1;
+          item.answer = null;
+          s.usedQuestions.push(next);
+          await this.save();
+          this.broadcast();
+          try {
+            await this.bank().shuffled(old);
+            await this.bank().markUsed([next]);
+          } catch {}
+        } finally {
+          this.shuffling.delete(pid);
+        }
+        return;
+      }
+
+      case "rate": {
+        // 👍/👎 on your own question (while answering) or on the question shown on the TV (during reveal).
+        if (!pid) return;
+        const value: 1 | -1 | 0 = msg.value === 1 ? 1 : msg.value === -1 ? -1 : 0;
+        let question: string | undefined;
+        if (s.phase === "writing") question = s.items[pid]?.question;
+        else if (s.phase === "reveal") question = s.items[s.revealOrder[s.revealIndex]]?.question;
+        if (!question) return;
+        const mine = (s.ratings[pid] ??= {});
+        const prev = mine[question] ?? 0;
+        if (prev === value) return;
+        if (value === 0) delete mine[question];
+        else mine[question] = value;
+        await this.save();
+        this.broadcast();
+        try {
+          await this.bank().rate(question, Number(value === 1) - Number(prev === 1), Number(value === -1) - Number(prev === -1));
+        } catch (err) {
+          console.error("bank rate failed", err);
+        }
+        return;
+      }
+
       case "pick": {
         if (!pid || s.phase !== "guessing" || s.submitted[pid]) return;
         const subj = String(msg.subjectId);
@@ -409,12 +477,12 @@ export class Room extends DurableObject<Env> {
     await this.save();
     this.broadcast();
 
-    const { questions, source } = await generateQuestions(this.env.ANTHROPIC_API_KEY, s.players.length, s.settings.vibe, s.usedQuestions);
+    const { questions, source } = await this.pickQuestions(s.players.length);
     if (!this.s || this.s.gen !== gen || this.s.phase !== "prepping") return;
     s.aiSource = source;
     s.players.forEach((p, i) => {
       const question = questions[i % questions.length];
-      s.items[p.id] = { subjectId: p.id, question, answer: null, options: null, correct: 0 };
+      s.items[p.id] = { subjectId: p.id, question, answer: null, options: null, correct: 0, shuffles: 0 };
       s.usedQuestions.push(question);
     });
     s.phase = "writing";
@@ -422,6 +490,57 @@ export class Room extends DurableObject<Env> {
     s.deadline = Date.now() + s.settings.writeSeconds * 1000;
     await this.save();
     this.broadcast();
+  }
+
+  private bank() {
+    return this.env.BANK.get(this.env.BANK.idFromName("global"));
+  }
+
+  /** Bank first (when it's big enough), otherwise fresh AI questions that get saved to the bank. */
+  private async pickQuestions(n: number): Promise<{ questions: string[]; source: "ai" | "bank" | "fallback" }> {
+    const s = this.s!;
+    const vibe = s.settings.vibe;
+    const avoid = s.usedQuestions;
+    const bank = this.bank();
+    let questions: string[] = [];
+    let source: "ai" | "bank" | "fallback" = "bank";
+
+    try {
+      if ((await bank.count(vibe)) >= BANK_READY && Math.random() >= FRESH_RATE) questions = await bank.draw(vibe, n, avoid);
+    } catch (err) {
+      console.error("bank draw failed", err);
+    }
+
+    if (questions.length < n) {
+      // Ask for extras: they cost almost nothing and grow the bank faster.
+      const fresh = await generateQuestions(this.env.ANTHROPIC_API_KEY, n + 6, vibe, avoid);
+      if (fresh) {
+        source = "ai";
+        questions = pickDiverse(shuffle(fresh), n).map((q) => q.text);
+        try {
+          await bank.add(fresh, vibe);
+        } catch (err) {
+          console.error("bank add failed", err);
+        }
+      }
+    }
+
+    if (questions.length < n) {
+      // No AI available: whatever the bank has, then the built-in list.
+      try {
+        const extra = await bank.draw(vibe, n - questions.length, [...avoid, ...questions]);
+        questions.push(...extra);
+      } catch {}
+      if (questions.length < n) {
+        source = "fallback";
+        questions.push(...fallbackQuestions(n - questions.length, vibe, [...avoid, ...questions]));
+      }
+    }
+
+    try {
+      await bank.markUsed(questions);
+    } catch {}
+    return { questions, source };
   }
 
   private async beginGenerating() {
@@ -509,6 +628,25 @@ export class Room extends DurableObject<Env> {
     this.setRevealDeadline();
     await this.save();
     this.broadcast();
+
+    // Feed the bank's "how often did this question fool people" stats.
+    const results = s.revealOrder.map((subj) => {
+      const item = s.items[subj];
+      let guessed = 0;
+      let fooled = 0;
+      for (const p of s.players) {
+        const pick = s.picks[p.id]?.[subj];
+        if (p.id === subj || pick === undefined) continue;
+        guessed++;
+        if (pick !== item.correct) fooled++;
+      }
+      return { question: item.question, guessed, fooled };
+    });
+    try {
+      await this.bank().recordResults(results);
+    } catch (err) {
+      console.error("bank stats failed", err);
+    }
   }
 
   private awardReveal(index: number) {
@@ -651,7 +789,15 @@ export class Room extends DurableObject<Env> {
     if (!me) return { t: "kicked" };
     if (s.phase === "writing" || s.phase === "generating") {
       const item = s.items[pid];
-      view.writing = item ? { question: item.question, answer: item.answer } : null;
+      view.writing = item
+        ? {
+            question: item.question,
+            answer: item.answer,
+            shuffles: item.shuffles ?? 0,
+            maxShuffles: MAX_SHUFFLES,
+            rating: s.ratings?.[pid]?.[item.question] ?? 0,
+          }
+        : null;
     }
     if (s.phase === "guessing") {
       view.guessing = {
@@ -667,6 +813,7 @@ export class Room extends DurableObject<Env> {
     if (s.phase === "reveal") {
       const subj = s.revealOrder[s.revealIndex];
       view.myPick = s.picks[pid]?.[subj] ?? null;
+      view.myRating = s.ratings?.[pid]?.[s.items[subj]?.question] ?? 0;
     }
     return view;
   }
