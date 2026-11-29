@@ -36,6 +36,9 @@ Write exactly 6 decoys that this same person could plausibly have typed. (Only t
 Match the real answer's writing style closely:
 - Length: within a couple of words of the real answer's word count. Same sentence shape: if theirs is a fragment, yours are fragments; if theirs is one full sentence, yours are one full sentence.
 - Capitalization and punctuation: if they typed all lowercase with no period, so do you. If they used ALL CAPS, exclamation marks, abbreviations, or a typo-prone casual style, mirror it.
+- Understand the real answer before copying its shape. Work out what each part means (who or what a name refers to, why it's there), then make every decoy follow the same logic with facts that fit that decoy. Copy meaning, not just surface pattern.
+  Example: question "What's the first concert you remember going to?", real answer "The All-American Rejects (Tyson <3)". Tyson Ritter is that band's lead singer, so the "(Name <3)" is a crush on the frontman. Good decoys: "Paramore (Hayley <3)", "Fall Out Boy (Pete <3)", "Jonas Brothers (Joe <3)". Bad decoys: "Kanye at Madison Square (Mike <3)" (Mike isn't part of Kanye's show) and "Paramore (Tyson <3)" (Tyson isn't in Paramore).
+- People from the player's own life: if a name clearly refers to someone the player knows personally (a partner, friend, relative, pet), keep that exact reference in every decoy and change only the part that answers the question, because friends know who the real people in the player's life are. Never invent new names of people the player might know, and never use the names of the other players in the room unless the real answer does.
 - No extra detail: don't add explanations, backstory, ages, dates, or reasons the real answer doesn't have. If the real answer is just a name or a couple of words, every decoy is just a name or a couple of words.
   Example: question "What hobby did you pick up late and end up loving?", real answer "Disc golf". Good decoys: "Pottery", "Bread baking", "Crosswords". Bad decoys: "Pottery, took a class at 40 and never stopped", "Sourdough baking during the pandemic".
 - Slang and filler: only use slang, filler, or internet-speak (lol, lmao, haha, omg, tbh, ngl, idk, fr, honestly, literally, like) if the real answer uses that exact word. If they didn't write "lol", none of your decoys can contain "lol". If they did, use it the same way.
@@ -50,11 +53,24 @@ Content rules:
 - If earlier answers from the same player are provided, use them only as extra samples of how this person writes.
 - Keep decoys friendly and appropriate for a party with family present, even if the real answer is edgy.`;
 
+const REVIEW_SYSTEM = `You are the final quality check for "Are We Friends?", an in-person party game. Players see one real answer that a friend typed about themselves, mixed in with fakes, and try to spot the real one. The players know this person well, so any fake that feels off makes the real answer obvious.
+
+You get the question, the real answer, and candidate fakes. Return the 3 fakes that would be hardest to tell apart from the real answer, fixing any giveaway with the smallest possible edit.
+
+Giveaways to fix or reject:
+- Fakes that copy the real answer's pattern without its meaning. First work out what each part of the real answer refers to, then check each fake follows the same logic with correct facts. Example: real answer "The All-American Rejects (Tyson <3)": Tyson Ritter is that band's singer, so a fake like "Paramore (Hayley <3)" works, while "Kanye at Madison Square (Mike <3)" or "Paramore (Tyson <3)" is an instant giveaway. Fix the name to the right person or drop the fake.
+- Names of people from the player's own life (partner, friend, relative, pet): every fake must keep the same person the same way; a fake that names a different friend or partner is a giveaway. Never introduce names of acquaintances the real answer doesn't have, and never use the other players' names unless the real answer does.
+- More or less length, detail, explanation, or backstory than the real answer.
+- Different formatting: capitalization, punctuation, emoji vs words, or slang/filler (lol, tbh, haha) the player didn't use.
+- A fake that doesn't answer the question, is implausible for an ordinary person, or is nearly identical to the real answer or another fake.
+
+Return exactly 3 fakes, and never return the real answer itself.`;
+
 const QuestionsSchema = z.object({ questions: z.array(z.object({ text: z.string(), tags: z.array(z.enum(TOPICS)) })) });
 const DecoysSchema = z.object({ decoys: z.array(z.string()) });
 
 function client(apiKey: string) {
-  return new Anthropic({ apiKey, timeout: 25_000, maxRetries: 2 });
+  return new Anthropic({ apiKey, timeout: 45_000, maxRetries: 2 });
 }
 
 function clean(s: string): string {
@@ -113,6 +129,8 @@ export async function generateQuestions(apiKey: string | undefined, count: numbe
 
 export interface DecoyRequest {
   name: string;
+  /** Everyone playing, so fakes never drag other players' names in. */
+  roomNames: string[];
   question: string;
   answer: string;
   earlierAnswers: { question: string; answer: string }[];
@@ -177,45 +195,80 @@ function fallbackDecoys(answer: string, n: number, exclude: string[]): string[] 
     .slice(0, n);
 }
 
+/**
+ * Two passes, since quality matters more than speed here (generation starts in the background
+ * as soon as a player submits, so the extra seconds are mostly hidden):
+ *   1. Write 6 candidates in the player's style.
+ *   2. Review them the way the player's friends would, fix giveaways, keep the best 3.
+ * Code then enforces format (no new emoji/slang, same caps and punctuation) and shape.
+ */
 export async function generateDecoys(
   apiKey: string | undefined,
   req: DecoyRequest,
 ): Promise<{ decoys: string[]; source: "ai" | "fallback" }> {
   const NEED = 3;
   if (!apiKey) return { decoys: fallbackDecoys(req.answer, NEED, []), source: "fallback" };
+  const c = client(apiKey);
+  const tidy = (raw: string[], exclude: string[] = []) => {
+    const seen = new Set([req.answer, ...exclude].map((x) => x.toLowerCase()));
+    const out: string[] = [];
+    for (const r of raw) {
+      const d = matchFormat(req.answer, clean(r).slice(0, 240));
+      if (d && !seen.has(d.toLowerCase())) {
+        seen.add(d.toLowerCase());
+        out.push(d);
+      }
+    }
+    return out;
+  };
+  const context =
+    `<question>${req.question}</question>\n<real_answer>${req.answer}</real_answer>` +
+    `\n<players_in_room>${req.roomNames.join(", ")}</players_in_room>`;
+
+  let candidates: string[];
   try {
     const earlier = req.earlierAnswers.length
-      ? `\n\n<earlier_answers_by_same_player>\n${req.earlierAnswers
-          .map((e) => `Q: ${e.question}\nA: ${e.answer}`)
-          .join("\n\n")}\n</earlier_answers_by_same_player>`
+      ? `\n\n<earlier_answers_by_same_player>\n${req.earlierAnswers.map((e) => `Q: ${e.question}\nA: ${e.answer}`).join("\n\n")}\n</earlier_answers_by_same_player>`
       : "";
-    const response = await client(apiKey).messages.parse({
+    const draft = await c.messages.parse({
       model: MODEL,
-      max_tokens: 1500,
-      thinking: { type: "disabled" },
-      output_config: { effort: "low", format: zodOutputFormat(DecoysSchema) },
+      max_tokens: 8000,
+      thinking: { type: "adaptive" },
+      output_config: { effort: "medium", format: zodOutputFormat(DecoysSchema) },
       system: DECOY_SYSTEM,
+      messages: [{ role: "user", content: `${context}${earlier}\n\nThe real answer is ${wordCount(req.answer)} word(s). Write 6 decoys.` }],
+    });
+    if (draft.stop_reason === "refusal" || !draft.parsed_output) throw new Error(`no output (${draft.stop_reason})`);
+    candidates = tidy(draft.parsed_output.decoys);
+    if (candidates.length === 0) throw new Error("no usable candidates");
+  } catch (err) {
+    console.error("generateDecoys draft failed", err);
+    return { decoys: fallbackDecoys(req.answer, NEED, []), source: "fallback" };
+  }
+
+  let reviewed: string[] = [];
+  try {
+    const review = await c.messages.parse({
+      model: MODEL,
+      max_tokens: 8000,
+      thinking: { type: "adaptive" },
+      output_config: { effort: "medium", format: zodOutputFormat(DecoysSchema) },
+      system: REVIEW_SYSTEM,
       messages: [
         {
           role: "user",
-          content: `<question>${req.question}</question>\n<real_answer>${req.answer}</real_answer>${earlier}\n\nThe real answer is ${wordCount(req.answer)} word(s). Write 6 decoys.`,
+          content: `${context}\n<candidate_fakes>\n${candidates.map((d, i) => `${i + 1}. ${d}`).join("\n")}\n</candidate_fakes>\n\nReturn the best 3 fakes.`,
         },
       ],
     });
-    if (response.stop_reason === "refusal" || !response.parsed_output) throw new Error(`no output (${response.stop_reason})`);
-    const seen = new Set([req.answer.toLowerCase()]);
-    const decoys: string[] = [];
-    for (const raw of response.parsed_output.decoys) {
-      const d = matchFormat(req.answer, clean(raw).slice(0, 240));
-      if (d && !seen.has(d.toLowerCase())) {
-        seen.add(d.toLowerCase());
-        decoys.push(d);
-      }
-    }
-    if (decoys.length < NEED) decoys.push(...fallbackDecoys(req.answer, NEED - decoys.length, decoys));
-    return { decoys: closestInShape(req.answer, decoys, NEED), source: "ai" };
+    if (review.stop_reason !== "refusal" && review.parsed_output) reviewed = tidy(review.parsed_output.decoys);
   } catch (err) {
-    console.error("generateDecoys failed", err);
-    return { decoys: fallbackDecoys(req.answer, NEED, []), source: "fallback" };
+    console.error("generateDecoys review failed, using unreviewed candidates", err);
   }
+
+  // Reviewed picks first; top up from the remaining candidates (closest in shape), then generic fallbacks.
+  const picks = closestInShape(req.answer, reviewed, NEED);
+  if (picks.length < NEED) picks.push(...closestInShape(req.answer, candidates.filter((d) => !picks.includes(d)), NEED - picks.length));
+  if (picks.length < NEED) picks.push(...fallbackDecoys(req.answer, NEED - picks.length, picks));
+  return { decoys: picks.slice(0, NEED), source: "ai" };
 }

@@ -64,6 +64,10 @@ interface Item {
   options: string[] | null;
   correct: number;
   shuffles: number;
+  /** Fake answers, generated in the background as soon as the answer comes in. */
+  decoys?: string[] | null;
+  /** The answer text those decoys were written for (an edited answer needs new ones). */
+  decoysFor?: string | null;
 }
 
 interface State {
@@ -122,6 +126,7 @@ function clamp(n: unknown, lo: number, hi: number, fallback: number): number {
 export class Room extends DurableObject<Env> {
   private s: State | null = null;
   private shuffling = new Set<string>(); // guards against double-taps while a new question loads
+  private pendingDecoys = new Map<string, { answer: string; done: Promise<void> }>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -356,6 +361,8 @@ export class Room extends DurableObject<Env> {
         if (!text) return this.send(ws, { t: "error", message: "Type an answer first." });
         item.answer = text;
         await this.save();
+        // Start writing this player's fakes now, while others are still answering.
+        this.ctx.waitUntil(this.ensureDecoys(pid));
         if (!(await this.checkAllDone())) this.broadcast();
         return;
       }
@@ -570,26 +577,21 @@ export class Room extends DurableObject<Env> {
     this.broadcast();
 
     const subjects = Object.values(s.items).filter((it) => it.answer);
-    const results = await Promise.all(
-      subjects.map((it) => {
-        const player = s.players.find((p) => p.id === it.subjectId);
-        return generateDecoys(this.env.ANTHROPIC_API_KEY, {
-          name: player?.name ?? "Player",
-          question: it.question,
-          answer: it.answer!,
-          earlierAnswers: s.history[it.subjectId] ?? [],
-        });
-      }),
-    );
+    // Most fakes were already written in the background; wait for any still in progress.
+    await Promise.all(subjects.map((it) => this.ensureDecoys(it.subjectId)));
     if (!this.s || this.s.gen !== gen || this.s.phase !== "generating") return;
 
-    subjects.forEach((it, i) => {
-      const options = shuffle([it.answer!, ...results[i].decoys]);
+    for (const it of subjects) {
+      let decoys = it.decoysFor === it.answer ? it.decoys : null;
+      if (!decoys?.length) {
+        decoys = (await generateDecoys(undefined, this.decoyRequest(it))).decoys;
+        s.aiSource = "fallback";
+      }
+      const options = shuffle([it.answer!, ...decoys]);
       it.options = options;
       it.correct = options.indexOf(it.answer!);
       (s.history[it.subjectId] ??= []).push({ question: it.question, answer: it.answer! });
-    });
-    if (results.some((r) => r.source === "fallback")) s.aiSource = "fallback";
+    }
 
     const subjectIds = subjects.map((it) => it.subjectId);
     for (const p of s.players) s.orders[p.id] = shuffle(subjectIds.filter((id) => id !== p.id));
@@ -608,6 +610,46 @@ export class Room extends DurableObject<Env> {
     s.deadline = Date.now() + s.settings.secondsPerQuestion * maxQuestions * 1000;
     await this.save();
     this.broadcast();
+  }
+
+  private decoyRequest(item: Item) {
+    const s = this.s!;
+    return {
+      name: s.players.find((p) => p.id === item.subjectId)?.name ?? "Player",
+      roomNames: s.players.map((p) => p.name),
+      question: item.question,
+      answer: item.answer!,
+      earlierAnswers: s.history[item.subjectId] ?? [],
+    };
+  }
+
+  /**
+   * Makes sure this player's fakes exist for their current answer, starting generation if needed.
+   * Results are saved on the item, so they survive the wait until everyone has answered.
+   */
+  private ensureDecoys(pid: string): Promise<void> {
+    const item = this.s?.items[pid];
+    const answer = item?.answer;
+    if (!item || !answer) return Promise.resolve();
+    if (item.decoys?.length && item.decoysFor === answer) return Promise.resolve();
+    const pending = this.pendingDecoys.get(pid);
+    if (pending && pending.answer === answer) return pending.done;
+
+    const done = generateDecoys(this.env.ANTHROPIC_API_KEY, this.decoyRequest(item))
+      .then(async (res) => {
+        // Ignore results for an answer that was edited, or a round that's over.
+        if (this.s?.items[pid] !== item || item.answer !== answer) return;
+        item.decoys = res.decoys;
+        item.decoysFor = answer;
+        if (res.source === "fallback") this.s.aiSource = "fallback";
+        await this.save();
+      })
+      .catch((err) => console.error("decoy generation failed", err))
+      .finally(() => {
+        if (this.pendingDecoys.get(pid)?.done === done) this.pendingDecoys.delete(pid);
+      });
+    this.pendingDecoys.set(pid, { answer, done });
+    return done;
   }
 
   /** Ends writing/guessing early once every connected player is done. Returns true if the phase changed. */
