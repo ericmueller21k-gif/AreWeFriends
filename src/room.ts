@@ -15,7 +15,8 @@ const MAX_PLAYERS = 8;
 const MAX_ANSWER = 200;
 const MAX_NAME = 14;
 const IDLE_MS = 3 * 60 * 60 * 1000; // rooms are wiped after 3h without activity
-const REVEAL_MS = 12_000; // auto-advance time per reveal on the TV
+const REVEAL_MS = 30_000; // auto-advance time per reveal on the TV (the TV/VIP can press Next sooner)
+const LOOKUP_MS = 10_000; // "Look up at the TV!" countdown between guessing and the results
 // "Explain yourself": with 4+ players, if exactly one guesser gets it wrong, the TV calls them out.
 const SPOTLIGHT_MIN_PLAYERS = 4;
 const SPOTLIGHT_MS = 10_000;
@@ -36,7 +37,7 @@ const FRESH_RATE = 0.3;
 const MAX_SHUFFLES = 2; // per player per round
 const COLORS = ["#ff4f79", "#ffb627", "#3ddc97", "#46b1ff", "#b388ff", "#ff7a3d", "#21d4d4", "#f7e04b"];
 
-type Phase = "lobby" | "prepping" | "writing" | "generating" | "guessing" | "reveal" | "scores";
+type Phase = "lobby" | "prepping" | "writing" | "generating" | "guessing" | "lookup" | "reveal" | "scores";
 
 interface Settings {
   secondsPerQuestion: number; // guessing time = this x number of questions each player answers
@@ -436,7 +437,8 @@ export class Room extends DurableObject<Env> {
 
       case "next": {
         if (!isHost) return;
-        if (s.phase === "reveal") await this.advanceReveal();
+        if (s.phase === "lookup") await this.startResults();
+        else if (s.phase === "reveal") await this.advanceReveal();
         else if (s.phase === "scores") await this.afterScores();
         return;
       }
@@ -469,6 +471,7 @@ export class Room extends DurableObject<Env> {
     const s = this.s!;
     if (s.phase === "writing") await this.beginGenerating();
     else if (s.phase === "guessing") await this.beginReveal();
+    else if (s.phase === "lookup") await this.startResults();
     else if (s.phase === "reveal") await this.advanceReveal();
     else await this.save();
   }
@@ -636,9 +639,10 @@ export class Room extends DurableObject<Env> {
     for (const p of s.players) s.submitted[p.id] = true;
     s.revealOrder = shuffle(Object.values(s.items).filter((it) => it.options).map((it) => it.subjectId));
     s.revealIndex = 0;
-    s.phase = "reveal";
-    this.awardReveal(0);
-    this.setRevealDeadline();
+    // Short "look up at the TV" countdown first, then the results start.
+    s.phase = "lookup";
+    s.phaseStartedAt = Date.now();
+    s.deadline = Date.now() + LOOKUP_MS;
     await this.save();
     this.broadcast();
 
@@ -662,6 +666,17 @@ export class Room extends DurableObject<Env> {
     }
   }
 
+  private async startResults() {
+    const s = this.s!;
+    if (s.phase !== "lookup") return;
+    s.phase = "reveal";
+    s.revealIndex = 0;
+    this.awardReveal(0);
+    this.setRevealDeadline();
+    await this.save();
+    this.broadcast();
+  }
+
   private awardReveal(index: number) {
     const s = this.s!;
     const subj = s.revealOrder[index];
@@ -678,8 +693,8 @@ export class Room extends DurableObject<Env> {
   private setRevealDeadline() {
     const s = this.s!;
     s.phaseStartedAt = Date.now();
-    const extra = this.spotlightFor(s.revealIndex) ? SPOTLIGHT_MS : 0;
-    s.deadline = s.settings.autoAdvance ? Date.now() + REVEAL_MS + extra : null;
+    // The 30s window already covers the 10s "Explain yourself" call-out.
+    s.deadline = s.settings.autoAdvance ? Date.now() + REVEAL_MS : null;
   }
 
   /** The lone wrong guesser for this reveal, if everyone else got it right and there are 4+ players. */

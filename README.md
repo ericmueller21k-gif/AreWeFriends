@@ -8,7 +8,7 @@ A party game for the TV: how well do you really know each other?
 4. The AI (Claude Haiku) writes 3 fake answers per player, copying how that person writes: length, capitalization, slang, punctuation.
 5. Every phone gets everyone else's questions in a shuffled order. Pick which answer is real, go back and change picks, then lock in. No changes after you lock in.
 6. The TV runs a countdown and shows each player's progress. The round ends early if everyone locks in.
-7. The TV reveals each player one at a time: question, answers, the real one highlighted, then who voted for what. +1 for each correct guess.
+7. A 10-second "Look up at the TV!" countdown, then the TV reveals each player one at a time: question, answers, the real one highlighted, then who voted for what. +1 for each correct guess.
 8. **Explain yourself:** with 4+ players, if everyone gets it right except one person, the TV calls that person out for 10 seconds with their pick.
 
 The player-facing screens never mention AI.
@@ -21,7 +21,7 @@ The player-facing screens never mention AI.
 | Answer time | 90s | Time to answer your own question |
 | Rounds | 1 | Up to 5, with new questions each round |
 | Vibe | Mixed | Mixed, Silly, Deep, Throwback, Spicy (cheeky but family-safe) |
-| Auto-advance reveals | On | 12s per reveal; the TV or VIP can press Next |
+| Auto-advance reveals | On | 30s per reveal; the TV or the VIP's phone can press Next |
 
 The first player to join is the **VIP** and can change settings and start the game from their phone, so nobody needs a mouse on the TV.
 

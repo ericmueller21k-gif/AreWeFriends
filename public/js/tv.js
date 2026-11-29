@@ -70,9 +70,10 @@ function render() {
     renderedPhase = S.phase;
     clearRevealTimers();
     revealKey = null;
-    ({ lobby: skLobby, prepping: skPrepping, writing: skWriting, generating: skGenerating, guessing: skGuessing, reveal: skReveal, scores: skScores })[S.phase]?.();
+    ({ lobby: skLobby, prepping: skPrepping, writing: skWriting, generating: skGenerating, guessing: skGuessing, lookup: skLookup, reveal: skReveal, scores: skScores })[S.phase]?.();
   }
   ({ lobby: upLobby, writing: upTiles, guessing: upTiles, reveal: upReveal })[S.phase]?.();
+  tick();
 }
 
 function timerHTML() {
@@ -253,6 +254,19 @@ function skGuessing() {
 function upTiles() {
   const mode = S.phase;
   renderTiles($("#tiles"), S.players, { mode });
+}
+
+// --- "Look up at the TV!" countdown before results ---
+function skLookup() {
+  main.innerHTML = `
+    <h2 style="font-size:3.2em">👀 Look up at the TV!</h2>
+    <p class="sub">Phones down. The results are about to start.</p>
+    ${timerHTML()}
+    <div class="actions"><button class="btn ghost small" id="skipBtn">Start now</button></div>`;
+  $("#skipBtn").onclick = () => send({ t: "next" });
+  lastBeep = null;
+  beep(660, 0.15);
+  setTimeout(() => beep(880, 0.2), 160);
 }
 
 // --- Reveal ---

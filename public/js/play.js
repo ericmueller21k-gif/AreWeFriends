@@ -112,7 +112,7 @@ function header() {
 }
 function updateClock() {
   const clock = $("#clock");
-  const timed = S && (S.phase === "writing" || S.phase === "guessing") && S.deadline;
+  const timed = S && (S.phase === "writing" || S.phase === "guessing" || S.phase === "lookup") && S.deadline;
   clock.classList.toggle("hidden", !timed);
   if (timed) {
     const left = secondsLeft(S.deadline);
@@ -129,7 +129,7 @@ const buzz = () => navigator.vibrate?.(60);
 function render() {
   header();
   updateClock();
-  const fn = { lobby: lobby, prepping: prepping, writing: writing, generating: generating, guessing: guessing, reveal: reveal, scores: scores }[S.phase];
+  const fn = { lobby: lobby, prepping: prepping, writing: writing, generating: generating, guessing: guessing, lookup: lookup, reveal: reveal, scores: scores }[S.phase];
   fn?.();
 }
 
@@ -350,6 +350,13 @@ function go(i) {
   window.scrollTo(0, 0);
 }
 
+function lookup() {
+  setScreen(
+    `lookup:${S.round}`,
+    `<div class="big-msg"><div><span class="emoji">👀</span><b style="font-size:1.6rem">Look up at the TV!</b><br><span class="muted" style="font-size:1rem">Results are about to start.</span></div></div>`,
+  );
+}
+
 function reveal() {
   const r = S.reveal;
   if (!r) return;
@@ -364,8 +371,14 @@ function reveal() {
         <div class="question">${esc(r.question)}</div>
         ${rateRow("Good question?")}
       </div>
-      <div class="big-msg"><div id="result"><span class="emoji">📺</span>Eyes on the TV…</div></div>`,
+      <div class="big-msg"><div id="result"><span class="emoji">📺</span>Eyes on the TV…</div></div>
+      <button class="btn pink hidden" id="vipNext" style="width:100%;margin-top:12px">Next ▶</button>`,
   );
+  const vipNext = $("#vipNext");
+  if (vipNext) {
+    vipNext.classList.toggle("hidden", !isVip());
+    vipNext.onclick = () => send({ t: "next" });
+  }
   syncRating(S.myRating ?? 0);
   if (!changed || revealShownKey === key) return;
   revealShownKey = key;
