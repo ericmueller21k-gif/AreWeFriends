@@ -1,12 +1,15 @@
 import { DurableObject } from "cloudflare:workers";
-import { FALLBACK_QUESTIONS, TOPICS, pickDiverse, type TaggedQuestion, type Topic, type Vibe } from "./content";
+import { CURATED_QUESTIONS, FALLBACK_QUESTIONS, TOPICS, pickDiverse, type TaggedQuestion, type Topic, type Vibe } from "./content";
 import type { Env } from "./room";
 
 /**
  * Global question bank: one SQLite-backed Durable Object shared by every room.
- * Stores questions only (never players' answers), plus simple stats on how
- * often each question fooled people, so we can find the best ones later.
+ * Stores questions only (never players' answers), plus stats: how often each
+ * question fooled people, how often it was shuffled away, and players' 👍/👎.
+ * A question with more than MAX_THUMBS_DOWN thumbs-down stops being drawn.
  */
+const MAX_THUMBS_DOWN = 1;
+
 export class Bank extends DurableObject<Env> {
   private sql: SqlStorage;
 
@@ -28,6 +31,11 @@ export class Bank extends DurableObject<Env> {
       times_fooled INTEGER NOT NULL DEFAULT 0,
       disabled INTEGER NOT NULL DEFAULT 0
     )`);
+    // Columns added after the first version: add them if this database predates them.
+    const cols = new Set(this.sql.exec<{ name: string }>(`PRAGMA table_info(questions)`).toArray().map((c) => c.name));
+    for (const col of ["thumbs_up", "thumbs_down", "times_shuffled"]) {
+      if (!cols.has(col)) this.sql.exec(`ALTER TABLE questions ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`);
+    }
     this.sql.exec(`CREATE INDEX IF NOT EXISTS questions_pick ON questions (vibe, disabled, times_used)`);
     // Many-to-many: a question can have several topic tags.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS question_tags (
@@ -39,6 +47,7 @@ export class Bank extends DurableObject<Env> {
     // Built-in questions are synced on every startup (duplicates are ignored),
     // so questions added to content.ts later land in the bank automatically.
     for (const q of FALLBACK_QUESTIONS) this.insert(q, q.vibe, "seed");
+    for (const q of CURATED_QUESTIONS) this.insert(q, q.vibe, "curated");
   }
 
   private insert(q: TaggedQuestion, vibe: Vibe, source: string) {
@@ -62,7 +71,7 @@ export class Bank extends DurableObject<Env> {
 
   async count(vibe: Vibe): Promise<number> {
     const f = this.vibeFilter(vibe);
-    return this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM questions WHERE disabled = 0 AND ${f.clause}`, ...f.args).one().n;
+    return this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM questions WHERE disabled = 0 AND thumbs_down <= ${MAX_THUMBS_DOWN} AND ${f.clause}`, ...f.args).one().n;
   }
 
   async add(questions: TaggedQuestion[], vibe: Vibe, source = "ai"): Promise<void> {
@@ -78,7 +87,7 @@ export class Bank extends DurableObject<Env> {
     const rows = this.sql
       .exec<{ text: string; tags: string | null }>(
         `SELECT q.text, (SELECT group_concat(tag) FROM question_tags t WHERE t.question_id = q.id) AS tags
-         FROM questions q WHERE q.disabled = 0 AND q.${f.clause} ORDER BY q.times_used ASC, RANDOM() LIMIT ?`,
+         FROM questions q WHERE q.disabled = 0 AND q.thumbs_down <= ${MAX_THUMBS_DOWN} AND q.${f.clause} ORDER BY q.times_used ASC, RANDOM() LIMIT ?`,
         ...f.args,
         count * 4 + avoid.length + 10,
       )
@@ -88,6 +97,21 @@ export class Bank extends DurableObject<Env> {
       .filter((r) => !skip.has(r.text.toLowerCase()))
       .map((r) => ({ text: r.text, tags: (r.tags ? r.tags.split(",") : []) as Topic[] }));
     return pickDiverse(candidates, count).map((q) => q.text);
+  }
+
+  /** A player's 👍/👎 (deltas, so a player can change their vote). */
+  async rate(text: string, upDelta: number, downDelta: number): Promise<void> {
+    this.sql.exec(
+      `UPDATE questions SET thumbs_up = MAX(0, thumbs_up + ?), thumbs_down = MAX(0, thumbs_down + ?) WHERE text = ?`,
+      upDelta,
+      downDelta,
+      text,
+    );
+  }
+
+  /** A player shuffled this question away before answering. */
+  async shuffled(text: string): Promise<void> {
+    this.sql.exec(`UPDATE questions SET times_shuffled = times_shuffled + 1 WHERE text = ?`, text);
   }
 
   async markUsed(texts: string[]): Promise<void> {
@@ -123,7 +147,18 @@ export class Bank extends DurableObject<Env> {
          FROM question_tags t JOIN questions q ON q.id = t.question_id GROUP BY t.tag ORDER BY questions DESC`,
       )
       .toArray();
+    // For review: anything with a thumbs-down. "hidden" ones are no longer drawn.
+    const thumbsDown = this.sql
+      .exec(
+        `SELECT text, vibe, source, thumbs_up, thumbs_down, times_shuffled, times_used,
+                thumbs_down > ${MAX_THUMBS_DOWN} AS hidden
+         FROM questions WHERE thumbs_down > 0 ORDER BY thumbs_down DESC, thumbs_up ASC`,
+      )
+      .toArray();
+    const mostShuffled = this.sql
+      .exec(`SELECT text, times_shuffled, times_used FROM questions WHERE times_shuffled > 0 ORDER BY times_shuffled DESC LIMIT 20`)
+      .toArray();
     const total = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM questions`).one().n;
-    return { total, byVibe, byTag, bestFoolers };
+    return { total, byVibe, byTag, bestFoolers, thumbsDown, mostShuffled };
   }
 }

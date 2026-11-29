@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { FALLBACK_QUESTIONS, FALLBACK_DECOYS, TOPICS, type TaggedQuestion, type Vibe } from "./content";
+import { BUILTIN_QUESTIONS, FALLBACK_DECOYS, TOPICS, type TaggedQuestion, type Vibe } from "./content";
 
 // Haiku: cheap and fast, which matters because players are waiting on these calls.
 const MODEL = "claude-haiku-5-5";
@@ -70,9 +70,9 @@ function shuffle<T>(arr: T[]): T[] {
 /** Fallback questions from the built-in bank, avoiding ones already used. */
 export function fallbackQuestions(count: number, vibe: Vibe, avoid: string[]): string[] {
   const used = new Set(avoid.map((q) => q.toLowerCase()));
-  const pool = shuffle(FALLBACK_QUESTIONS.filter((q) => vibe === "mixed" || q.vibe === vibe || q.vibe === "mixed"));
+  const pool = shuffle(BUILTIN_QUESTIONS.filter((q) => vibe === "mixed" || q.vibe === vibe || q.vibe === "mixed"));
   const fresh = pool.filter((q) => !used.has(q.text.toLowerCase())).map((q) => q.text);
-  const rest = shuffle(FALLBACK_QUESTIONS.map((q) => q.text)).filter((q) => !fresh.includes(q));
+  const rest = shuffle(BUILTIN_QUESTIONS.map((q) => q.text)).filter((q) => !fresh.includes(q));
   return [...fresh, ...rest].slice(0, count);
 }
 

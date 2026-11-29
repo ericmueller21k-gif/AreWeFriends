@@ -1,3 +1,5 @@
+import curated from "./questions.json";
+
 export type Vibe = "mixed" | "silly" | "deep" | "throwback" | "spicy";
 export const VIBES: Vibe[] = ["mixed", "silly", "deep", "throwback", "spicy"];
 
@@ -18,6 +20,7 @@ export const TOPICS = [
   "growth",
   "quirks",
   "personality",
+  "dating",
 ] as const;
 export type Topic = (typeof TOPICS)[number];
 
@@ -82,6 +85,12 @@ export const FALLBACK_QUESTIONS: { vibe: Vibe; text: string; tags: Topic[] }[] =
   { vibe: "mixed", text: "What's a habit you have that would surprise people?", tags: ["habits", "quirks"] },
   { vibe: "mixed", text: "If you could live in any decade, which would you pick?", tags: ["hypothetical", "pop-culture"] },
 ];
+
+/** Hand-curated question set (src/questions.json), synced into the bank on startup. */
+export const CURATED_QUESTIONS = curated as { vibe: Vibe; text: string; tags: Topic[] }[];
+
+/** Every question that ships with the game. */
+export const BUILTIN_QUESTIONS = [...FALLBACK_QUESTIONS, ...CURATED_QUESTIONS];
 
 /** Generic decoys used only if the AI is unavailable. */
 export const FALLBACK_DECOYS = [

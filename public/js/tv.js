@@ -230,7 +230,7 @@ function skGenerating() {
 function skWriting() {
   main.innerHTML = `
     <h2>Round ${S.round}: Tell us about you</h2>
-    <p class="sub">Check your phone and answer your question. Keep it honest, keep it short!</p>
+    <p class="sub">Check your phone and answer your question. Keep it honest, keep it short! Don't like yours? You get 2 shuffles.</p>
     ${timerHTML()}
     <div class="tiles centered" id="tiles"></div>
     <div class="actions"><button class="btn ghost small" id="skipBtn">Skip ahead</button></div>`;
