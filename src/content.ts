@@ -1,0 +1,58 @@
+export type Vibe = "mixed" | "silly" | "deep" | "throwback" | "spicy";
+export const VIBES: Vibe[] = ["mixed", "silly", "deep", "throwback", "spicy"];
+
+/** Used when no API key is configured (demo mode) or the AI call fails. */
+export const FALLBACK_QUESTIONS: { vibe: Vibe; text: string }[] = [
+  { vibe: "silly", text: "What's the weirdest food combination you secretly enjoy?" },
+  { vibe: "silly", text: "If you had to be a kitchen appliance, which one would you be and why?" },
+  { vibe: "silly", text: "What would your wrestling entrance song be?" },
+  { vibe: "silly", text: "What's a completely useless talent you have?" },
+  { vibe: "silly", text: "In a few words, what would your ghost haunt people about?" },
+  { vibe: "silly", text: "What's the dumbest thing you've ever argued about?" },
+  { vibe: "silly", text: "What animal do you think you'd be best friends with if it could talk?" },
+  { vibe: "silly", text: "What's your go-to fake name when ordering coffee?" },
+  { vibe: "deep", text: "In one sentence, describe a moment when you felt like you grew up a little." },
+  { vibe: "deep", text: "What's something you changed your mind about in the last few years?" },
+  { vibe: "deep", text: "What's a compliment you received that you still think about?" },
+  { vibe: "deep", text: "What's one thing you're quietly proud of?" },
+  { vibe: "deep", text: "In a few words, what does a perfect day look like for you?" },
+  { vibe: "deep", text: "What's a piece of advice you ignored and later wished you hadn't?" },
+  { vibe: "deep", text: "What small thing instantly makes you feel at home?" },
+  { vibe: "throwback", text: "What did you want to be when you grew up, at age 8?" },
+  { vibe: "throwback", text: "What's the first concert or big event you remember going to?" },
+  { vibe: "throwback", text: "In one sentence, describe the most trouble you got into as a kid." },
+  { vibe: "throwback", text: "What was your favorite snack in school?" },
+  { vibe: "throwback", text: "What toy or game were you obsessed with as a kid?" },
+  { vibe: "throwback", text: "What's a TV show you were embarrassingly into as a teenager?" },
+  { vibe: "throwback", text: "What was your first job, and what's one thing you remember about it?" },
+  { vibe: "spicy", text: "What's a hill you would die on that most people disagree with?" },
+  { vibe: "spicy", text: "What's the pettiest reason you've ever stopped liking someone?" },
+  { vibe: "spicy", text: "What's a lie you tell people regularly?" },
+  { vibe: "spicy", text: "What's something you pretend to like but secretly can't stand?" },
+  { vibe: "spicy", text: "What's the most money you've wasted on something silly? Just name the thing." },
+  { vibe: "mixed", text: "What's your most-used emoji, and what does it say about you?" },
+  { vibe: "mixed", text: "If you could instantly master one skill, what would it be?" },
+  { vibe: "mixed", text: "What's the best trip you've ever taken, in a few words?" },
+  { vibe: "mixed", text: "What's a smell that brings back a specific memory?" },
+  { vibe: "mixed", text: "What's your comfort movie?" },
+  { vibe: "mixed", text: "What would you name a boat if you owned one?" },
+  { vibe: "mixed", text: "What's the last thing that made you laugh out loud?" },
+  { vibe: "mixed", text: "What's a habit you have that would surprise people?" },
+  { vibe: "mixed", text: "If you could live in any decade, which would you pick?" },
+];
+
+/** Generic decoys used only if the AI is unavailable. */
+export const FALLBACK_DECOYS = [
+  "Honestly no idea",
+  "Probably pizza",
+  "Something with my grandma",
+  "The beach, every time",
+  "Singing in the car",
+  "When I moved out",
+  "My dog, obviously",
+  "Pickles on everything",
+  "Staying up way too late",
+  "Camping with my cousins",
+  "Learning to cook",
+  "A really old hoodie",
+];

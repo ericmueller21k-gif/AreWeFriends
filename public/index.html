@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Are We Friends?</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="landing">
+    <div class="card">
+      <h1 class="logo">Are We Friends<span class="q">?</span></h1>
+      <p class="muted">How well do you <i>really</i> know each other?</p>
+
+      <form id="join">
+        <input id="code" class="code-input" maxlength="4" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+        <button class="btn" style="width:100%;margin-top:14px" type="submit">Join game</button>
+      </form>
+
+      <div class="or">or</div>
+      <button id="host" class="btn pink" style="width:100%">Host on this screen (TV)</button>
+      <p class="muted" style="font-size:.9rem;margin-top:14px">Open this site on the TV or laptop everyone can see, then join from your phones.</p>
+    </div>
+  </div>
+  <script type="module">
+    const code = document.getElementById("code");
+    code.addEventListener("input", () => (code.value = code.value.toUpperCase().replace(/[^A-Z]/g, "")));
+    document.getElementById("join").addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (code.value.length === 4) location.href = `/play?code=${code.value}`;
+    });
+    document.getElementById("host").addEventListener("click", () => (location.href = "/tv"));
+  </script>
+</body>
+</html>

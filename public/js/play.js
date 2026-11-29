@@ -1,0 +1,366 @@
+import { $, esc, connect, secondsLeft, toast, VIBE_LABELS } from "/js/common.js";
+
+const code = (new URLSearchParams(location.search).get("code") || "").toUpperCase();
+if (!/^[A-Z]{4}$/.test(code)) location.href = "/";
+
+const KEY = `awf:${code}`;
+const screen = $("#screen");
+let S = null;
+let sock;
+let creds = load();
+let joining = false;
+
+// Local UI state
+let renderKey = null;
+let draft = "";
+let editing = false;
+let cur = 0; // current card in guessing; === cards.length means review screen
+let localPicks = {};
+let revealShownKey = null;
+
+function load() {
+  try {
+    return JSON.parse(localStorage.getItem(KEY) || "null");
+  } catch {
+    return null;
+  }
+}
+function save(v) {
+  creds = v;
+  try {
+    v ? localStorage.setItem(KEY, JSON.stringify(v)) : localStorage.removeItem(KEY);
+  } catch {}
+}
+
+const send = (m) => sock?.send(m);
+
+sock = connect(code, {
+  onOpen: (s) => {
+    if (creds) {
+      joining = true;
+      s({ t: "join", playerId: creds.playerId, token: creds.token, name: creds.name });
+    }
+    else if (!S) showJoinForm();
+  },
+  onMessage: (msg) => {
+    if (msg.t === "joined") {
+      save({ ...(creds || {}), playerId: msg.playerId, token: msg.token, name: creds?.name ?? pendingName });
+      joining = false;
+    } else if (msg.t === "state") {
+      if (!creds) return;
+      S = msg;
+      render();
+    } else if (msg.t === "kicked") {
+      save(null);
+      S = null;
+      renderKey = null;
+      showJoinForm("You were removed from the game.");
+    } else if (msg.t === "error") {
+      toast(msg.message);
+      if (joining) {
+        joining = false;
+        save(null);
+        S = null;
+        showJoinForm();
+      }
+    }
+  },
+  onFatal: (message) => {
+    save(null);
+    $("#top").classList.add("hidden");
+    screen.innerHTML = `<div class="big-msg"><div><span class="emoji">🚪</span>${esc(message)}<br><br><a class="btn" href="/">Back</a></div></div>`;
+  },
+});
+
+// ---------- Join ----------
+let pendingName = "";
+function showJoinForm(note = "") {
+  renderKey = "join";
+  $("#top").classList.add("hidden");
+  screen.innerHTML = `
+    <h2 class="logo">Are We Friends<span class="q">?</span></h2>
+    <p class="muted">Room <b style="color:var(--accent);letter-spacing:.1em">${code}</b></p>
+    ${note ? `<p style="color:var(--bad)">${esc(note)}</p>` : ""}
+    <form id="joinForm">
+      <input id="name" class="text-input" maxlength="14" placeholder="Your name" autocomplete="nickname" />
+      <button class="btn" style="width:100%;margin-top:14px" type="submit">Join</button>
+    </form>`;
+  const input = $("#name");
+  input.value = localStorage.getItem("awf:lastName") || "";
+  input.focus();
+  $("#joinForm").onsubmit = (e) => {
+    e.preventDefault();
+    const name = input.value.trim();
+    if (!name) return;
+    pendingName = name;
+    try {
+      localStorage.setItem("awf:lastName", name);
+    } catch {}
+    joining = true;
+    creds = { name };
+    send({ t: "join", name });
+  };
+}
+
+// ---------- Header + clock ----------
+function header() {
+  const me = S.players.find((p) => p.id === S.me);
+  $("#top").classList.remove("hidden");
+  $("#me").innerHTML = me
+    ? `<span class="dot" style="--c:${me.color}"></span>${esc(me.name)}${S.vipId === S.me ? ' <span class="muted" style="font-size:.8rem">(VIP)</span>' : ""} <span class="muted" style="font-size:.9rem">· ${me.score} pts</span>`
+    : "";
+}
+function updateClock() {
+  const clock = $("#clock");
+  const timed = S && (S.phase === "writing" || S.phase === "guessing") && S.deadline;
+  clock.classList.toggle("hidden", !timed);
+  if (timed) {
+    const left = secondsLeft(S.deadline);
+    clock.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+    clock.classList.toggle("urgent", left <= 10);
+  }
+}
+setInterval(updateClock, 250);
+
+const isVip = () => S.vipId === S.me;
+const buzz = () => navigator.vibrate?.(60);
+
+// ---------- Render ----------
+function render() {
+  header();
+  updateClock();
+  const fn = { lobby: lobby, prepping: prepping, writing: writing, generating: generating, guessing: guessing, reveal: reveal, scores: scores }[S.phase];
+  fn?.();
+}
+
+function setScreen(key, html) {
+  if (key !== renderKey) {
+    if (renderKey && renderKey.split(":")[0] !== key.split(":")[0]) buzz();
+    renderKey = key;
+    screen.innerHTML = html;
+    return true;
+  }
+  return false;
+}
+
+function lobby() {
+  editing = false;
+  draft = "";
+  cur = 0;
+  localPicks = {};
+  const key = `lobby:${isVip()}:${JSON.stringify(S.settings)}:${S.players.map((p) => p.id + p.connected).join()}`;
+  const st = S.settings;
+  const opt = (vals, c, label = (v) => v) => vals.map((v) => `<option value="${v}" ${String(v) === String(c) ? "selected" : ""}>${label(v)}</option>`).join("");
+  const changed = setScreen(
+    key,
+    `<div class="big-msg" style="flex:0;padding-top:30px"><div><span class="emoji">🎉</span>You're in!<br><span class="muted" style="font-size:1rem">Look at the TV. The game starts when everyone's here.</span></div></div>
+     <div class="player-list">${S.players.map((p) => `<span class="chip" style="--c:${p.color}">${esc(p.name)}</span>`).join("")}</div>
+     ${
+       isVip()
+         ? `<div class="host-panel">
+        <h3>You're the VIP: you run the game</h3>
+        <label>Vibe <select data-k="vibe">${opt(Object.keys(VIBE_LABELS), st.vibe, (v) => VIBE_LABELS[v])}</select></label>
+        <label>Rounds <select data-k="rounds">${opt([1, 2, 3, 4, 5], st.rounds)}</select></label>
+        <label>Answer time <select data-k="writeSeconds">${opt([45, 60, 90, 120, 180], st.writeSeconds, (v) => `${v}s`)}</select></label>
+        <label>Guess time <select data-k="secondsPerQuestion">${opt([15, 20, 30, 45, 60], st.secondsPerQuestion, (v) => `${v}s / question`)}</select></label>
+        <button class="btn pink" id="startBtn" style="width:100%;margin-top:6px" ${S.players.length < S.minPlayers ? "disabled" : ""}>Start game (${S.players.length} players)</button>
+      </div>`
+         : ""
+     }
+     <div style="margin-top:auto;padding-top:20px;text-align:center"><button class="btn ghost small" id="leaveBtn">Leave game</button></div>`,
+  );
+  if (!changed) return;
+  screen.querySelectorAll("select").forEach((sel) => {
+    sel.onchange = () => {
+      const k = sel.dataset.k;
+      send({ t: "settings", settings: { [k]: k === "vibe" ? sel.value : Number(sel.value) } });
+    };
+  });
+  $("#startBtn") && ($("#startBtn").onclick = () => send({ t: "start" }));
+  $("#leaveBtn").onclick = () => {
+    send({ t: "leave" });
+    save(null);
+    location.href = "/";
+  };
+}
+
+function prepping() {
+  setScreen("prepping", `<div class="big-msg"><div><div class="spinner"></div>Round ${S.round}: getting your question ready…</div></div>`);
+}
+
+function writing() {
+  const w = S.writing;
+  if (!w) {
+    setScreen("writing:none", `<div class="big-msg"><div><span class="emoji">⏳</span>Hang tight, others are answering.</div></div>`);
+    return;
+  }
+  if (w.answer && !editing) {
+    setScreen(
+      `writing:done:${w.answer}`,
+      `<div class="qcard"><div class="question">${esc(w.question)}</div>
+         <div class="muted" style="font-size:.9rem">Your answer</div>
+         <div style="font-size:1.2rem;font-weight:600;margin:4px 0 16px">${esc(w.answer)}</div>
+         <button class="btn ghost small" id="editBtn">Edit</button></div>
+       <div class="big-msg"><div><span class="emoji">✅</span>Got it! Waiting for everyone else…</div></div>`,
+    ) && ($("#editBtn").onclick = () => {
+      editing = true;
+      draft = w.answer;
+      renderKey = null;
+      writing();
+    });
+    return;
+  }
+  const changed = setScreen(
+    `writing:edit:${w.question}`,
+    `<div class="qcard">
+       <div class="about" style="--c:var(--accent)">About you</div>
+       <div class="question">${esc(w.question)}</div>
+       <textarea id="answer" class="text-input" maxlength="200" placeholder="Type how you'd actually say it…"></textarea>
+       <div class="counter"><span id="cnt">0</span>/200</div>
+       <button class="btn" id="sendBtn" style="width:100%">Submit answer</button>
+     </div>
+     <p class="muted center" style="font-size:.9rem">Write it in your own words. The AI will copy your style to make fakes!</p>`,
+  );
+  if (!changed) return;
+  const ta = $("#answer");
+  ta.value = draft;
+  $("#cnt").textContent = ta.value.length;
+  ta.oninput = () => {
+    draft = ta.value;
+    $("#cnt").textContent = ta.value.length;
+  };
+  $("#sendBtn").onclick = () => {
+    const text = ta.value.trim();
+    if (!text) return toast("Type an answer first.");
+    editing = false;
+    send({ t: "answer", text });
+  };
+}
+
+function generating() {
+  editing = false;
+  setScreen("generating", `<div class="big-msg"><div><div class="spinner"></div>The AI is forging fake answers…<br><span class="muted" style="font-size:1rem">Look at the TV!</span></div></div>`);
+}
+
+function guessing() {
+  const g = S.guessing;
+  if (!g) return;
+  if (g.submitted) {
+    setScreen("guessing:submitted", `<div class="big-msg"><div><span class="emoji">🔒</span>Locked in!<br><span class="muted" style="font-size:1rem">Waiting for the others…</span></div></div>`);
+    return;
+  }
+  const cards = g.cards;
+  if (cards.length === 0) {
+    setScreen("guessing:none", `<div class="big-msg"><div><span class="emoji">🍿</span>Nothing for you to guess this round. Sit back!</div></div>`);
+    return;
+  }
+  const picks = { ...g.picks, ...localPicks };
+  cur = Math.min(cur, cards.length);
+  const answered = cards.filter((c) => picks[c.subjectId] !== undefined).length;
+  const dots = `<div class="dots">${cards
+    .map((c, i) => `<button data-go="${i}" class="${picks[c.subjectId] !== undefined ? "ans" : ""} ${i === cur ? "cur" : ""}">${i + 1}</button>`)
+    .join("")}<button data-go="${cards.length}" class="${cur === cards.length ? "cur" : ""}">✓</button></div>`;
+
+  let body;
+  if (cur < cards.length) {
+    const c = cards[cur];
+    body = `<div class="qcard" style="--c:${c.color}">
+        <div class="about">About ${esc(c.name)}</div>
+        <div class="question">${esc(c.question)}</div>
+        ${c.options.map((o, i) => `<button class="choice ${picks[c.subjectId] === i ? "sel" : ""}" data-pick="${i}">${esc(o)}</button>`).join("")}
+      </div>
+      <div class="navrow">
+        <button class="btn ghost" id="prevBtn" ${cur === 0 ? "disabled" : ""}>◀ Back</button>
+        <button class="btn" id="nextBtn">${cur === cards.length - 1 ? "Review ▶" : "Next ▶"}</button>
+      </div>`;
+  } else {
+    body = `<h2>Review your picks</h2>
+      ${cards
+        .map((c, i) => {
+          const p = picks[c.subjectId];
+          return `<div class="review-item" style="--c:${c.color}">
+            <div class="q"><b>${esc(c.name)}:</b> ${esc(c.question)}</div>
+            <div class="a ${p === undefined ? "none" : ""}">${p === undefined ? "No answer yet" : esc(c.options[p])}</div>
+            <button data-go="${i}">Change</button>
+          </div>`;
+        })
+        .join("")}
+      <button class="btn pink" id="submitBtn" style="width:100%;margin-top:6px">Lock in ${answered}/${cards.length} answers</button>
+      <p class="muted center" style="font-size:.85rem">No changes after you lock in.</p>`;
+  }
+  const key = `guessing:${cur}:${JSON.stringify(picks)}`;
+  if (!setScreen(key, `<div class="muted center" style="font-size:.9rem">${answered} of ${cards.length} answered</div>${dots}${body}`)) return;
+
+  screen.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => go(Number(b.dataset.go))));
+  screen.querySelectorAll("[data-pick]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        const c = cards[cur];
+        localPicks[c.subjectId] = Number(b.dataset.pick);
+        send({ t: "pick", subjectId: c.subjectId, option: Number(b.dataset.pick) });
+        guessing();
+        // Small delay so the tap registers visually, then move on.
+        setTimeout(() => go(cur + 1), 250);
+      }),
+  );
+  $("#prevBtn") && ($("#prevBtn").onclick = () => go(cur - 1));
+  $("#nextBtn") && ($("#nextBtn").onclick = () => go(cur + 1));
+  $("#submitBtn") &&
+    ($("#submitBtn").onclick = () => {
+      const msg = answered < cards.length ? `You skipped ${cards.length - answered}. Lock in anyway? No changes after this.` : "Lock in your answers? No changes after this.";
+      if (confirm(msg)) send({ t: "submit" });
+    });
+}
+function go(i) {
+  cur = Math.max(0, Math.min(i, S.guessing.cards.length));
+  guessing();
+  window.scrollTo(0, 0);
+}
+
+function reveal() {
+  const r = S.reveal;
+  if (!r) return;
+  localPicks = {};
+  cur = 0;
+  const key = `reveal:${S.round}:${r.index}`;
+  const aboutMe = r.subjectId === S.me;
+  const changed = setScreen(
+    key,
+    `<div class="qcard" style="--c:${r.subjectColor}">
+        <div class="about">About ${aboutMe ? "you" : esc(r.subjectName)}</div>
+        <div class="question">${esc(r.question)}</div>
+      </div>
+      <div class="big-msg"><div id="result"><span class="emoji">📺</span>Eyes on the TV…</div></div>`,
+  );
+  if (!changed || revealShownKey === key) return;
+  revealShownKey = key;
+  // Hold the verdict until the TV has revealed it.
+  const delay = 300 + r.options.length * 450 + 1700;
+  setTimeout(() => {
+    if (renderKey !== key) return;
+    const el = $("#result");
+    if (aboutMe) {
+      el.innerHTML = `<span class="emoji">👀</span>${r.correctCount} of ${r.guessers} picked your real answer.`;
+    } else if (S.myPick === null || S.myPick === undefined) {
+      el.innerHTML = `<span class="emoji">🤷</span>You didn't guess this one.`;
+    } else if (S.myPick === r.correct) {
+      el.innerHTML = `<span class="emoji">🎯</span>You know ${esc(r.subjectName)}! +1`;
+      buzz();
+    } else {
+      el.innerHTML = `<span class="emoji">🙈</span>Fooled! The real one was:<br><b>${esc(r.options[r.correct].text)}</b>`;
+    }
+  }, delay);
+}
+
+function scores() {
+  const sorted = [...S.players].sort((a, b) => b.score - a.score);
+  const rank = sorted.findIndex((p) => p.id === S.me) + 1;
+  const me = sorted[rank - 1];
+  setScreen(
+    `scores:${S.round}:${isVip()}`,
+    `<div class="big-msg"><div><span class="emoji">${rank === 1 ? "👑" : "🏁"}</span>
+      You're <b>#${rank}</b> with ${me?.score ?? 0} point${me?.score === 1 ? "" : "s"}${me?.roundPoints ? ` (+${me.roundPoints} this round)` : ""}.
+      ${isVip() ? `<br><br><button class="btn pink" id="nextBtn">${S.isFinalRound ? "Back to lobby" : "Next round ▶"}</button>` : `<br><span class="muted" style="font-size:1rem">Check the TV for the leaderboard.</span>`}
+    </div></div>`,
+  ) && $("#nextBtn") && ($("#nextBtn").onclick = () => send({ t: "next" }));
+}

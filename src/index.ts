@@ -1,0 +1,39 @@
+import type { Env } from "./room";
+export { Room } from "./room";
+
+// No I/O/0/1 so codes are easy to read off a TV.
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+function makeCode(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(4));
+  return Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
+}
+
+export default {
+  async fetch(req: Request, env: Env): Promise<Response> {
+    const url = new URL(req.url);
+
+    if (url.pathname === "/api/create" && req.method === "POST") {
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const code = makeCode();
+        const stub = env.ROOM.get(env.ROOM.idFromName(code));
+        const res = await stub.fetch("https://room/init", { method: "POST", body: JSON.stringify({ code }) });
+        if (res.ok) return Response.json({ code, ai: !!env.ANTHROPIC_API_KEY });
+      }
+      return Response.json({ error: "Could not allocate a room code. Try again." }, { status: 503 });
+    }
+
+    const m = url.pathname.match(/^\/api\/room\/([A-Za-z]{4})\/(ws|info)$/);
+    if (m) {
+      const code = m[1].toUpperCase();
+      const stub = env.ROOM.get(env.ROOM.idFromName(code));
+      return stub.fetch(new Request(`https://room/${m[2]}`, req));
+    }
+
+    // Short join link: /ABCD -> phone page
+    const short = url.pathname.match(/^\/([A-Za-z]{4})\/?$/);
+    if (short && short[1].toLowerCase() !== "play") return Response.redirect(`${url.origin}/play?code=${short[1].toUpperCase()}`, 302);
+
+    return env.ASSETS.fetch(req);
+  },
+} satisfies ExportedHandler<Env>;

@@ -1,0 +1,704 @@
+import { DurableObject } from "cloudflare:workers";
+import { generateDecoys, generateQuestions } from "./ai";
+import { VIBES, type Vibe } from "./content";
+
+export interface Env {
+  ROOM: DurableObjectNamespace<Room>;
+  ASSETS: Fetcher;
+  ANTHROPIC_API_KEY?: string;
+}
+
+const MIN_PLAYERS = 2;
+const MAX_PLAYERS = 8;
+const MAX_ANSWER = 200;
+const MAX_NAME = 14;
+const IDLE_MS = 3 * 60 * 60 * 1000; // rooms are wiped after 3h without activity
+const REVEAL_MS = 12_000; // auto-advance time per reveal on the TV
+const COLORS = ["#ff4f79", "#ffb627", "#3ddc97", "#46b1ff", "#b388ff", "#ff7a3d", "#21d4d4", "#f7e04b"];
+
+type Phase = "lobby" | "prepping" | "writing" | "generating" | "guessing" | "reveal" | "scores";
+
+interface Settings {
+  secondsPerQuestion: number; // guessing time = this x number of questions each player answers
+  writeSeconds: number; // time to answer your own question
+  rounds: number;
+  vibe: Vibe;
+  autoAdvance: boolean; // reveal screens advance by themselves
+}
+
+interface Player {
+  id: string;
+  token: string;
+  name: string;
+  color: string;
+  score: number;
+  roundPoints: number;
+  joinedAt: number;
+}
+
+interface Item {
+  subjectId: string;
+  question: string;
+  answer: string | null;
+  options: string[] | null;
+  correct: number;
+}
+
+interface State {
+  code: string;
+  createdAt: number;
+  lastActivity: number;
+  phase: Phase;
+  settings: Settings;
+  players: Player[];
+  round: number;
+  usedQuestions: string[];
+  history: Record<string, { question: string; answer: string }[]>;
+  items: Record<string, Item>;
+  picks: Record<string, Record<string, number>>;
+  submitted: Record<string, boolean>;
+  orders: Record<string, string[]>;
+  revealOrder: string[];
+  revealIndex: number;
+  phaseStartedAt: number;
+  deadline: number | null;
+  aiSource: "ai" | "fallback" | null;
+  gen: number;
+}
+
+type Attachment = { role: "tv" } | { role: "player"; pid: string } | { role: "none" };
+
+const DEFAULT_SETTINGS: Settings = {
+  secondsPerQuestion: 30,
+  writeSeconds: 90,
+  rounds: 1,
+  vibe: "mixed",
+  autoAdvance: true,
+};
+
+function rid(len = 16): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(len));
+  return Array.from(bytes, (b) => (b % 36).toString(36)).join("");
+}
+
+function shuffle<T>(arr: T[]): T[] {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function clamp(n: unknown, lo: number, hi: number, fallback: number): number {
+  const v = Math.round(Number(n));
+  return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
+}
+
+export class Room extends DurableObject<Env> {
+  private s: State | null = null;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    ctx.blockConcurrencyWhile(async () => {
+      this.s = (await ctx.storage.get<State>("state")) ?? null;
+    });
+  }
+
+  // ---------- HTTP entry points (called by the Worker) ----------
+
+  async fetch(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    const op = url.pathname.split("/").pop();
+
+    if (op === "init" && req.method === "POST") {
+      const { code } = (await req.json()) as { code: string };
+      if (this.s && Date.now() - this.s.lastActivity < IDLE_MS) return new Response("taken", { status: 409 });
+      const now = Date.now();
+      this.s = {
+        code,
+        createdAt: now,
+        lastActivity: now,
+        phase: "lobby",
+        settings: { ...DEFAULT_SETTINGS },
+        players: [],
+        round: 0,
+        usedQuestions: [],
+        history: {},
+        items: {},
+        picks: {},
+        submitted: {},
+        orders: {},
+        revealOrder: [],
+        revealIndex: 0,
+        phaseStartedAt: now,
+        deadline: null,
+        aiSource: null,
+        gen: 0,
+      };
+      await this.save();
+      return Response.json({ code });
+    }
+
+    if (op === "info") {
+      if (!this.s) return Response.json({ exists: false }, { status: 404 });
+      return Response.json({
+        exists: true,
+        phase: this.s.phase,
+        players: this.s.players.length,
+        joinable: this.s.phase === "lobby" && this.s.players.length < MAX_PLAYERS,
+      });
+    }
+
+    if (op === "ws") {
+      if (!this.s) return new Response("Room not found", { status: 404 });
+      if (req.headers.get("Upgrade") !== "websocket") return new Response("Expected websocket", { status: 426 });
+      const pair = new WebSocketPair();
+      this.ctx.acceptWebSocket(pair[1]);
+      pair[1].serializeAttachment({ role: "none" } satisfies Attachment);
+      return new Response(null, { status: 101, webSocket: pair[0] });
+    }
+
+    return new Response("Not found", { status: 404 });
+  }
+
+  // ---------- WebSocket handlers (hibernation API) ----------
+
+  async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
+    if (!this.s) {
+      this.send(ws, { t: "error", message: "This room has expired.", fatal: true });
+      ws.close(4404, "room expired");
+      return;
+    }
+    if (typeof raw !== "string" || raw.length > 4000) return;
+    let msg: any;
+    try {
+      msg = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (msg?.t === "ping") return this.send(ws, { t: "pong", serverNow: Date.now() });
+
+    this.s.lastActivity = Date.now();
+    const att = ws.deserializeAttachment() as Attachment;
+    try {
+      await this.handle(ws, att, msg);
+    } catch (err) {
+      console.error("handler error", err);
+      this.send(ws, { t: "error", message: "Something went wrong." });
+    }
+  }
+
+  async webSocketClose(ws: WebSocket) {
+    try {
+      ws.close();
+    } catch {}
+    await this.afterConnectionChange();
+  }
+
+  async webSocketError(ws: WebSocket) {
+    await this.afterConnectionChange();
+  }
+
+  private async afterConnectionChange() {
+    if (!this.s) return;
+    // A disconnect can mean everyone still here is finished.
+    await this.checkAllDone();
+    this.broadcast();
+  }
+
+  async alarm() {
+    const s = this.s;
+    if (!s) return;
+    const now = Date.now();
+    if (s.deadline && now >= s.deadline - 100) {
+      s.deadline = null;
+      await this.onDeadline();
+      return;
+    }
+    if (now - s.lastActivity >= IDLE_MS) {
+      if (this.ctx.getWebSockets().length === 0) {
+        await this.ctx.storage.deleteAll();
+        this.s = null;
+        return;
+      }
+      s.lastActivity = now;
+    }
+    await this.save();
+  }
+
+  // ---------- Game logic ----------
+
+  private async handle(ws: WebSocket, att: Attachment, msg: any) {
+    const s = this.s!;
+    const isTv = att.role === "tv";
+    const pid = att.role === "player" ? att.pid : null;
+    const isHost = isTv || (pid !== null && pid === this.vipId());
+
+    switch (msg.t) {
+      case "tv": {
+        ws.serializeAttachment({ role: "tv" } satisfies Attachment);
+        this.sendState(ws);
+        return;
+      }
+
+      case "join": {
+        // Rejoin with a saved token, from any phase.
+        const existing = s.players.find((p) => p.id === msg.playerId && p.token === msg.token);
+        if (existing) {
+          ws.serializeAttachment({ role: "player", pid: existing.id } satisfies Attachment);
+          this.send(ws, { t: "joined", playerId: existing.id, token: existing.token });
+          this.broadcast();
+          return;
+        }
+        if (s.phase !== "lobby") return this.send(ws, { t: "error", message: "This game already started. Wait for the next one!" });
+        if (s.players.length >= MAX_PLAYERS) return this.send(ws, { t: "error", message: "This room is full (8 players max)." });
+        const name = String(msg.name ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_NAME);
+        if (!name) return this.send(ws, { t: "error", message: "Enter a name." });
+        if (s.players.some((p) => p.name.toLowerCase() === name.toLowerCase()))
+          return this.send(ws, { t: "error", message: "That name is taken. Pick another." });
+        const used = new Set(s.players.map((p) => p.color));
+        const player: Player = {
+          id: rid(10),
+          token: rid(24),
+          name,
+          color: COLORS.find((c) => !used.has(c)) ?? COLORS[0],
+          score: 0,
+          roundPoints: 0,
+          joinedAt: Date.now(),
+        };
+        s.players.push(player);
+        ws.serializeAttachment({ role: "player", pid: player.id } satisfies Attachment);
+        await this.save();
+        this.send(ws, { t: "joined", playerId: player.id, token: player.token });
+        this.broadcast();
+        return;
+      }
+
+      case "leave": {
+        if (!pid || s.phase !== "lobby") return;
+        this.removePlayer(pid);
+        ws.serializeAttachment({ role: "none" } satisfies Attachment);
+        await this.save();
+        this.broadcast();
+        return;
+      }
+
+      case "kick": {
+        if (!isHost || s.phase !== "lobby") return;
+        this.removePlayer(String(msg.playerId));
+        await this.save();
+        this.broadcast();
+        return;
+      }
+
+      case "settings": {
+        if (!isHost || s.phase !== "lobby") return;
+        const cur = s.settings;
+        const n = msg.settings ?? {};
+        s.settings = {
+          secondsPerQuestion: clamp(n.secondsPerQuestion ?? cur.secondsPerQuestion, 10, 120, cur.secondsPerQuestion),
+          writeSeconds: clamp(n.writeSeconds ?? cur.writeSeconds, 30, 300, cur.writeSeconds),
+          rounds: clamp(n.rounds ?? cur.rounds, 1, 5, cur.rounds),
+          vibe: VIBES.includes(n.vibe) ? n.vibe : cur.vibe,
+          autoAdvance: typeof n.autoAdvance === "boolean" ? n.autoAdvance : cur.autoAdvance,
+        };
+        await this.save();
+        this.broadcast();
+        return;
+      }
+
+      case "start": {
+        if (!isHost || s.phase !== "lobby") return;
+        if (s.players.length < MIN_PLAYERS) return this.send(ws, { t: "error", message: `Need at least ${MIN_PLAYERS} players.` });
+        for (const p of s.players) {
+          p.score = 0;
+          p.roundPoints = 0;
+        }
+        s.round = 0;
+        s.history = {};
+        await this.startRound();
+        return;
+      }
+
+      case "answer": {
+        if (!pid || s.phase !== "writing") return;
+        const item = s.items[pid];
+        if (!item) return;
+        const text = String(msg.text ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_ANSWER);
+        if (!text) return this.send(ws, { t: "error", message: "Type an answer first." });
+        item.answer = text;
+        await this.save();
+        if (!(await this.checkAllDone())) this.broadcast();
+        return;
+      }
+
+      case "pick": {
+        if (!pid || s.phase !== "guessing" || s.submitted[pid]) return;
+        const subj = String(msg.subjectId);
+        const idx = Number(msg.option);
+        const item = s.items[subj];
+        if (!s.orders[pid]?.includes(subj) || !item?.options || !Number.isInteger(idx) || idx < 0 || idx >= item.options.length) return;
+        (s.picks[pid] ??= {})[subj] = idx;
+        await this.save();
+        this.broadcast();
+        return;
+      }
+
+      case "submit": {
+        if (!pid || s.phase !== "guessing" || s.submitted[pid]) return;
+        s.submitted[pid] = true;
+        await this.save();
+        if (!(await this.checkAllDone())) this.broadcast();
+        return;
+      }
+
+      case "next": {
+        if (!isHost) return;
+        if (s.phase === "reveal") await this.advanceReveal();
+        else if (s.phase === "scores") await this.afterScores();
+        return;
+      }
+
+      case "skip": {
+        // Host can cut a timer short (e.g. someone wandered off).
+        if (!isHost) return;
+        if (s.phase === "writing" || s.phase === "guessing") {
+          s.deadline = null;
+          await this.onDeadline();
+        }
+        return;
+      }
+    }
+  }
+
+  private removePlayer(id: string) {
+    const s = this.s!;
+    s.players = s.players.filter((p) => p.id !== id);
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as Attachment;
+      if (att.role === "player" && att.pid === id) {
+        ws.serializeAttachment({ role: "none" } satisfies Attachment);
+        this.send(ws, { t: "kicked" });
+      }
+    }
+  }
+
+  private async onDeadline() {
+    const s = this.s!;
+    if (s.phase === "writing") await this.beginGenerating();
+    else if (s.phase === "guessing") await this.beginReveal();
+    else if (s.phase === "reveal") await this.advanceReveal();
+    else await this.save();
+  }
+
+  private async startRound() {
+    const s = this.s!;
+    s.round += 1;
+    s.phase = "prepping";
+    s.items = {};
+    s.picks = {};
+    s.submitted = {};
+    s.orders = {};
+    s.revealOrder = [];
+    s.revealIndex = 0;
+    s.deadline = null;
+    s.phaseStartedAt = Date.now();
+    for (const p of s.players) p.roundPoints = 0;
+    const gen = ++s.gen;
+    await this.save();
+    this.broadcast();
+
+    const { questions, source } = await generateQuestions(this.env.ANTHROPIC_API_KEY, s.players.length, s.settings.vibe, s.usedQuestions);
+    if (!this.s || this.s.gen !== gen || this.s.phase !== "prepping") return;
+    s.aiSource = source;
+    s.players.forEach((p, i) => {
+      const question = questions[i % questions.length];
+      s.items[p.id] = { subjectId: p.id, question, answer: null, options: null, correct: 0 };
+      s.usedQuestions.push(question);
+    });
+    s.phase = "writing";
+    s.phaseStartedAt = Date.now();
+    s.deadline = Date.now() + s.settings.writeSeconds * 1000;
+    await this.save();
+    this.broadcast();
+  }
+
+  private async beginGenerating() {
+    const s = this.s!;
+    if (s.phase !== "writing") return;
+    s.phase = "generating";
+    s.deadline = null;
+    s.phaseStartedAt = Date.now();
+    const gen = ++s.gen;
+    await this.save();
+    this.broadcast();
+
+    const subjects = Object.values(s.items).filter((it) => it.answer);
+    const results = await Promise.all(
+      subjects.map((it) => {
+        const player = s.players.find((p) => p.id === it.subjectId);
+        return generateDecoys(this.env.ANTHROPIC_API_KEY, {
+          name: player?.name ?? "Player",
+          question: it.question,
+          answer: it.answer!,
+          earlierAnswers: s.history[it.subjectId] ?? [],
+        });
+      }),
+    );
+    if (!this.s || this.s.gen !== gen || this.s.phase !== "generating") return;
+
+    subjects.forEach((it, i) => {
+      const options = shuffle([it.answer!, ...results[i].decoys]);
+      it.options = options;
+      it.correct = options.indexOf(it.answer!);
+      (s.history[it.subjectId] ??= []).push({ question: it.question, answer: it.answer! });
+    });
+    if (results.some((r) => r.source === "fallback")) s.aiSource = "fallback";
+
+    const subjectIds = subjects.map((it) => it.subjectId);
+    for (const p of s.players) s.orders[p.id] = shuffle(subjectIds.filter((id) => id !== p.id));
+    const maxQuestions = Math.max(0, ...Object.values(s.orders).map((o) => o.length));
+
+    if (maxQuestions === 0) {
+      // Nobody answered: skip straight to scores.
+      s.phase = "scores";
+      s.phaseStartedAt = Date.now();
+      await this.save();
+      this.broadcast();
+      return;
+    }
+    s.phase = "guessing";
+    s.phaseStartedAt = Date.now();
+    s.deadline = Date.now() + s.settings.secondsPerQuestion * maxQuestions * 1000;
+    await this.save();
+    this.broadcast();
+  }
+
+  /** Ends writing/guessing early once every connected player is done. Returns true if the phase changed. */
+  private async checkAllDone(): Promise<boolean> {
+    const s = this.s!;
+    const connected = this.connectedIds();
+    if (s.phase === "writing") {
+      const active = s.players.filter((p) => connected.has(p.id) && s.items[p.id]);
+      const answered = Object.values(s.items).filter((it) => it.answer).length;
+      if (answered > 0 && active.every((p) => s.items[p.id].answer)) {
+        await this.beginGenerating();
+        return true;
+      }
+    } else if (s.phase === "guessing") {
+      const active = s.players.filter((p) => connected.has(p.id) && (s.orders[p.id]?.length ?? 0) > 0);
+      const anySubmitted = Object.values(s.submitted).some(Boolean);
+      if (anySubmitted && active.every((p) => s.submitted[p.id])) {
+        await this.beginReveal();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async beginReveal() {
+    const s = this.s!;
+    if (s.phase !== "guessing") return;
+    // Lock everyone in; unsubmitted picks still count.
+    for (const p of s.players) s.submitted[p.id] = true;
+    s.revealOrder = shuffle(Object.values(s.items).filter((it) => it.options).map((it) => it.subjectId));
+    s.revealIndex = 0;
+    s.phase = "reveal";
+    this.awardReveal(0);
+    this.setRevealDeadline();
+    await this.save();
+    this.broadcast();
+  }
+
+  private awardReveal(index: number) {
+    const s = this.s!;
+    const subj = s.revealOrder[index];
+    const item = s.items[subj];
+    if (!item) return;
+    for (const p of s.players) {
+      if (p.id !== subj && s.picks[p.id]?.[subj] === item.correct) {
+        p.score += 1;
+        p.roundPoints += 1;
+      }
+    }
+  }
+
+  private setRevealDeadline() {
+    const s = this.s!;
+    s.phaseStartedAt = Date.now();
+    s.deadline = s.settings.autoAdvance ? Date.now() + REVEAL_MS : null;
+  }
+
+  private async advanceReveal() {
+    const s = this.s!;
+    if (s.phase !== "reveal") return;
+    if (s.revealIndex + 1 < s.revealOrder.length) {
+      s.revealIndex += 1;
+      this.awardReveal(s.revealIndex);
+      this.setRevealDeadline();
+    } else {
+      s.phase = "scores";
+      s.deadline = null;
+      s.phaseStartedAt = Date.now();
+    }
+    await this.save();
+    this.broadcast();
+  }
+
+  private async afterScores() {
+    const s = this.s!;
+    if (s.round < s.settings.rounds) {
+      await this.startRound();
+    } else {
+      // Game over: back to the lobby with the same players.
+      s.phase = "lobby";
+      s.round = 0;
+      s.items = {};
+      s.orders = {};
+      s.picks = {};
+      s.submitted = {};
+      s.phaseStartedAt = Date.now();
+      await this.save();
+      this.broadcast();
+    }
+  }
+
+  // ---------- Views ----------
+
+  private connectedIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as Attachment;
+      if (att?.role === "player") ids.add(att.pid);
+    }
+    return ids;
+  }
+
+  private vipId(): string | null {
+    const connected = this.connectedIds();
+    return this.s?.players.find((p) => connected.has(p.id))?.id ?? null;
+  }
+
+  private publicPlayers() {
+    const s = this.s!;
+    const connected = this.connectedIds();
+    return s.players.map((p) => {
+      const base = { id: p.id, name: p.name, color: p.color, score: p.score, roundPoints: p.roundPoints, connected: connected.has(p.id) };
+      if (s.phase === "writing") return { ...base, done: !!s.items[p.id]?.answer };
+      if (s.phase === "guessing") {
+        const total = s.orders[p.id]?.length ?? 0;
+        const answered = Object.keys(s.picks[p.id] ?? {}).length;
+        return { ...base, answered, total, done: !!s.submitted[p.id] || total === 0 };
+      }
+      return base;
+    });
+  }
+
+  private revealView() {
+    const s = this.s!;
+    if (s.phase !== "reveal") return null;
+    const subj = s.revealOrder[s.revealIndex];
+    const item = s.items[subj];
+    if (!item?.options) return null;
+    const subject = s.players.find((p) => p.id === subj);
+    const voters = item.options.map(() => [] as { id: string; name: string; color: string }[]);
+    for (const p of s.players) {
+      const pick = s.picks[p.id]?.[subj];
+      if (p.id !== subj && pick !== undefined) voters[pick].push({ id: p.id, name: p.name, color: p.color });
+    }
+    const guessers = s.players.filter((p) => p.id !== subj).length;
+    return {
+      index: s.revealIndex,
+      total: s.revealOrder.length,
+      subjectId: subj,
+      subjectName: subject?.name ?? "Someone",
+      subjectColor: subject?.color ?? "#fff",
+      question: item.question,
+      options: item.options.map((text, i) => ({ text, voters: voters[i] })),
+      correct: item.correct,
+      correctCount: voters[item.correct].length,
+      guessers,
+    };
+  }
+
+  private baseView() {
+    const s = this.s!;
+    return {
+      t: "state",
+      code: s.code,
+      phase: s.phase,
+      round: s.round,
+      rounds: s.settings.rounds,
+      settings: s.settings,
+      serverNow: Date.now(),
+      deadline: s.deadline,
+      phaseStartedAt: s.phaseStartedAt,
+      aiSource: s.aiSource,
+      vipId: this.vipId(),
+      minPlayers: MIN_PLAYERS,
+      maxPlayers: MAX_PLAYERS,
+      players: this.publicPlayers(),
+      reveal: this.revealView(),
+      isFinalRound: s.round >= s.settings.rounds,
+    };
+  }
+
+  private playerView(pid: string) {
+    const s = this.s!;
+    const view: Record<string, unknown> = { ...this.baseView(), role: "player", me: pid };
+    const me = s.players.find((p) => p.id === pid);
+    if (!me) return { t: "kicked" };
+    if (s.phase === "writing" || s.phase === "generating") {
+      const item = s.items[pid];
+      view.writing = item ? { question: item.question, answer: item.answer } : null;
+    }
+    if (s.phase === "guessing") {
+      view.guessing = {
+        cards: (s.orders[pid] ?? []).map((subj) => {
+          const it = s.items[subj];
+          const p = s.players.find((x) => x.id === subj);
+          return { subjectId: subj, name: p?.name ?? "?", color: p?.color ?? "#fff", question: it.question, options: it.options };
+        }),
+        picks: s.picks[pid] ?? {},
+        submitted: !!s.submitted[pid],
+      };
+    }
+    if (s.phase === "reveal") {
+      const subj = s.revealOrder[s.revealIndex];
+      view.myPick = s.picks[pid]?.[subj] ?? null;
+    }
+    return view;
+  }
+
+  private viewFor(ws: WebSocket) {
+    const att = ws.deserializeAttachment() as Attachment;
+    if (att?.role === "tv") return { ...this.baseView(), role: "tv" };
+    if (att?.role === "player") return this.playerView(att.pid);
+    return null;
+  }
+
+  private sendState(ws: WebSocket) {
+    const v = this.viewFor(ws);
+    if (v) this.send(ws, v);
+  }
+
+  private broadcast() {
+    if (!this.s) return;
+    for (const ws of this.ctx.getWebSockets()) this.sendState(ws);
+  }
+
+  private send(ws: WebSocket, data: unknown) {
+    try {
+      ws.send(JSON.stringify(data));
+    } catch {}
+  }
+
+  private async save() {
+    const s = this.s;
+    if (!s) return;
+    await this.ctx.storage.put("state", s);
+    const next = s.deadline ?? s.lastActivity + IDLE_MS;
+    await this.ctx.storage.setAlarm(Math.max(Date.now() + 50, next));
+  }
+}
