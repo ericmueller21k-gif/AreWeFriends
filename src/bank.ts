@@ -7,8 +7,12 @@ import type { Env } from "./room";
  * Stores questions only (never players' answers), plus stats: how often each
  * question fooled people, how often it was shuffled away, and players' 👍/👎.
  * A question with more than MAX_THUMBS_DOWN thumbs-down stops being drawn.
+ * A question shuffled away SHUFFLE_REMOVE_AT times without ever being answered is removed
+ * (disabled, with removed_reason set). Both rules are also written to the notes table.
  */
 const MAX_THUMBS_DOWN = 1;
+const SHUFFLE_REMOVE_AT = 3;
+const REMOVED_NEVER_ANSWERED = `Shuffled away ${SHUFFLE_REMOVE_AT} times without ever being answered`;
 
 export class Bank extends DurableObject<Env> {
   private sql: SqlStorage;
@@ -36,6 +40,22 @@ export class Bank extends DurableObject<Env> {
     for (const col of ["thumbs_up", "thumbs_down", "times_shuffled"]) {
       if (!cols.has(col)) this.sql.exec(`ALTER TABLE questions ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`);
     }
+    if (!cols.has("times_answered")) {
+      this.sql.exec(`ALTER TABLE questions ADD COLUMN times_answered INTEGER NOT NULL DEFAULT 0`);
+      // Backfill: anything that was guessed on must have been answered at least once.
+      this.sql.exec(`UPDATE questions SET times_answered = 1 WHERE times_guessed > 0`);
+    }
+    if (!cols.has("removed_reason")) this.sql.exec(`ALTER TABLE questions ADD COLUMN removed_reason TEXT`);
+    // Rules for anyone browsing the database.
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS notes (key TEXT PRIMARY KEY, note TEXT NOT NULL)`);
+    const notes: [string, string][] = [
+      ["rule_shuffle_removal", `A question that is shuffled away ${SHUFFLE_REMOVE_AT} times without ever being answered once is removed: disabled = 1, removed_reason = "${REMOVED_NEVER_ANSWERED}". Set disabled back to 0 (and clear removed_reason) to restore it.`],
+      ["rule_thumbs_down", `A question with more than ${MAX_THUMBS_DOWN} thumbs-down is no longer drawn for games. It stays in the table for review (see /api/bank/stats).`],
+      ["answers_not_stored", "Players' answers are never stored here, only questions and their stats."],
+    ];
+    for (const [k, v] of notes) this.sql.exec(`INSERT OR REPLACE INTO notes (key, note) VALUES (?, ?)`, k, v);
+    // Apply the removal rule to anything that already qualifies.
+    this.applyShuffleRule();
     this.sql.exec(`CREATE INDEX IF NOT EXISTS questions_pick ON questions (vibe, disabled, times_used)`);
     // Many-to-many: a question can have several topic tags.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS question_tags (
@@ -112,6 +132,21 @@ export class Bank extends DurableObject<Env> {
   /** A player shuffled this question away before answering. */
   async shuffled(text: string): Promise<void> {
     this.sql.exec(`UPDATE questions SET times_shuffled = times_shuffled + 1 WHERE text = ?`, text);
+    this.applyShuffleRule();
+  }
+
+  /** Players answered these questions (counted once per round per question). */
+  async answered(texts: string[]): Promise<void> {
+    for (const t of texts) this.sql.exec(`UPDATE questions SET times_answered = times_answered + 1 WHERE text = ?`, t);
+  }
+
+  private applyShuffleRule() {
+    this.sql.exec(
+      `UPDATE questions SET disabled = 1, removed_reason = ?
+       WHERE disabled = 0 AND times_shuffled >= ? AND times_answered = 0`,
+      REMOVED_NEVER_ANSWERED,
+      SHUFFLE_REMOVE_AT,
+    );
   }
 
   async markUsed(texts: string[]): Promise<void> {
@@ -156,9 +191,14 @@ export class Bank extends DurableObject<Env> {
       )
       .toArray();
     const mostShuffled = this.sql
-      .exec(`SELECT text, times_shuffled, times_used FROM questions WHERE times_shuffled > 0 ORDER BY times_shuffled DESC LIMIT 20`)
+      .exec(`SELECT text, times_shuffled, times_answered, times_used FROM questions WHERE times_shuffled > 0 ORDER BY times_shuffled DESC LIMIT 20`)
       .toArray();
+    const removed = this.sql
+      .exec(`SELECT text, removed_reason, times_shuffled, times_answered, thumbs_down FROM questions WHERE disabled = 1 ORDER BY id`)
+      .toArray();
+    const notes = this.sql.exec(`SELECT key, note FROM notes ORDER BY key`).toArray();
     const total = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM questions`).one().n;
-    return { total, byVibe, byTag, bestFoolers, thumbsDown, mostShuffled };
+    const active = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM questions WHERE disabled = 0`).one().n;
+    return { total, active, notes, byVibe, byTag, bestFoolers, thumbsDown, mostShuffled, removed };
   }
 }

@@ -21,6 +21,7 @@ export const TOPICS = [
   "quirks",
   "personality",
   "dating",
+  "adult",
 ] as const;
 export type Topic = (typeof TOPICS)[number];
 

@@ -34,7 +34,7 @@ const SPOTLIGHT_LINES = [
 // instead of calling the AI. FRESH_RATE of rounds still ask the AI so the bank keeps growing.
 const BANK_READY = 40;
 const FRESH_RATE = 0.3;
-const MAX_SHUFFLES = 2; // per player per round
+const MAX_SHUFFLES = 5; // per player per round
 const MAX_SWAPS = 5; // fake-answer swaps per player per round (one hidden spare each)
 const COLORS = ["#ff4f79", "#ffb627", "#3ddc97", "#46b1ff", "#b388ff", "#ff7a3d", "#21d4d4", "#f7e04b"];
 
@@ -643,6 +643,12 @@ export class Room extends DurableObject<Env> {
     const s = this.s!;
     if (s.phase !== "generating" && s.phase !== "swapping") return;
     const subjects = Object.values(s.items).filter((it) => it.answer && it.decoys?.length);
+    try {
+      // Counts toward the bank's "shuffled 3x but never answered" removal rule.
+      await this.bank().answered(subjects.map((it) => it.question));
+    } catch (err) {
+      console.error("bank answered failed", err);
+    }
     for (const it of subjects) {
       const options = shuffle([it.answer!, ...it.decoys!]);
       it.options = options;
