@@ -43,15 +43,20 @@ Match the real answer's writing style closely:
   Example: question "What hobby did you pick up late and end up loving?", real answer "Disc golf". Good decoys: "Pottery", "Bread baking", "Crosswords". Bad decoys: "Pottery, took a class at 40 and never stopped", "Sourdough baking during the pandemic".
 - Slang and filler: only use slang, filler, or internet-speak (lol, lmao, haha, omg, tbh, ngl, idk, fr, honestly, literally, like) if the real answer uses that exact word. If they didn't write "lol", none of your decoys can contain "lol". If they did, use it the same way.
 - Tone and detail: as specific, vague, funny, or sincere as the real answer. Don't be more polished, clever, or dramatic than the player was.
+- Match their energy exactly. First decide what kind of answer it is: sincere, a joke, sarcastic, a non-answer, crude, or wild. Then every decoy is the same kind of answer at the same level.
+  - A joke or non-answer gets equally deadpan jokes. Example: question "What's a hobby you dropped that you need to pick back up?", real answer "showering". Good decoys: "brushing my teeth", "going outside", "paying bills". Bad decoys: "painting", "playing guitar" (sincere answers next to a joke make the joke obvious).
+  - A wild or party story (drinking, drugs, hookups, getting in trouble) gets equally wild decoys. Example: question "What trip stands out most?", real answer "going to Toronto and being on shrooms". Good decoys: "vegas and blacking out the whole weekend", "camping in tahoe on acid", "cancun for spring break, barely remember it". Bad decoy: "a family trip to Disney World".
+  - Crude, sexual, or bathroom humor gets equally crude decoys about the same sort of thing. Example: real answer "my penis growing 2 inches". Good decoys: "my balls finally dropping", "finally growing chest hair". Bad decoy: "learning to drive".
+  This is a party game for adult friends, in the spirit of Cards Against Humanity: raunchy, dark, gross, sexual, inappropriate, drug, and alcohol humor is fair game and expected whenever the player goes there. Go exactly as far as the player did. Never tone an answer down, never sanitize or soften it, and never make a sincere answer silly.
 - Same medium and format as the real answer. If they spelled something out in words, you spell it out too. Example: for an emoji question, if they typed the word SKULL instead of the 💀 emoji, write words like FIRE or CRYING LAUGHING, never actual emoji. Only use emoji characters if the real answer contains them. A single word stays a single word, a list stays a list, digits stay digits.
 
 Content rules:
 - Each decoy must be a genuinely different answer (different facts or content), not a paraphrase of the real answer or of each other.
 - If the real answer names a specific thing (a place, food, band, person-type), each decoy names a different thing of the same kind.
-- Make the decoys realistic for an ordinary person. Avoid things that read as AI-written, such as em dashes, unless the real answer uses them.
+- Make the decoys realistic for this person (a joke answer can be absurd, as long as it's the same kind of joke). Avoid things that read as AI-written, such as em dashes, unless the real answer uses them.
 - Don't reuse the real answer's distinctive words unless the question requires it.
 - If earlier answers from the same player are provided, use them only as extra samples of how this person writes.
-- Keep decoys friendly and appropriate for a party with family present, even if the real answer is edgy.`;
+- Hard limit: never write slurs or hateful content targeting race, ethnicity, religion, sexuality, gender, or disability, even if the real answer contains it. In that case, match the answer's edginess with decoys that don't attack anyone. Everything else is fair game.`;
 
 const REVIEW_SYSTEM = `You are the final quality check for "Are We Friends?", an in-person party game. Players see one real answer that a friend typed about themselves, mixed in with fakes, and try to spot the real one. The players know this person well, so any fake that feels off makes the real answer obvious.
 
@@ -62,7 +67,8 @@ Giveaways to fix or reject:
 - Names of people from the player's own life (partner, friend, relative, pet): every fake must keep the same person the same way; a fake that names a different friend or partner is a giveaway. Never introduce names of acquaintances the real answer doesn't have, and never use the other players' names unless the real answer does.
 - More or less length, detail, explanation, or backstory than the real answer.
 - Different formatting: capitalization, punctuation, emoji vs words, or slang/filler (lol, tbh, haha) the player didn't use.
-- A fake that doesn't answer the question, is implausible for an ordinary person, or is nearly identical to the real answer or another fake.
+- Tone mismatch. If the real answer is a joke, a non-answer, sarcastic, crude, sexual, or about drinking or drugs, every fake must have that same energy: sincere fakes next to a joke (e.g. "painting" next to "showering" for a dropped hobby) or tame fakes next to a wild story (e.g. "Disney World" next to "Toronto on shrooms") are instant giveaways, so rewrite them to match. Likewise, a sincere answer must not get joke fakes. Think Cards Against Humanity: raunchy, dark, and inappropriate humor is allowed and expected, so never soften a fake to make it "nicer"; only slurs and hateful content are not allowed.
+- A fake that doesn't answer the question the same way the real answer does, is implausible for this person, or is nearly identical to the real answer or another fake.
 
 Return up to 8 fakes, best first, and never return the real answer itself.`;
 
@@ -141,7 +147,7 @@ const EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}\u{2
 /**
  * Forces a decoy into the real answer's surface format, so formatting never gives the real one away:
  * no emoji or slang (lol, tbh...) unless the real answer has them, same ALL CAPS / all lowercase,
- * same ending punctuation.
+ * same first-letter case, lowercase "i" if they type it that way, same ending punctuation.
  * Returns "" if nothing is left (e.g. a decoy that was only emoji).
  */
 // Slang/filler a fake must never add unless the real answer used it (a dead giveaway otherwise).
@@ -158,6 +164,12 @@ export function matchFormat(real: string, decoy: string): string {
   const letters = real.replace(/[^\p{L}]/gu, "");
   if (letters.length >= 2 && letters === letters.toUpperCase() && letters !== letters.toLowerCase()) d = d.toUpperCase();
   else if (letters.length && letters === letters.toLowerCase() && letters !== letters.toUpperCase()) d = d.toLowerCase();
+  // First letter: a lowercase start next to capitalized fakes (or vice versa) is a giveaway.
+  const first = real.match(/\p{L}/u)?.[0];
+  if (first && first !== first.toUpperCase()) d = d.replace(/\p{L}/u, (ch) => ch.toLowerCase());
+  else if (first && first !== first.toLowerCase()) d = d.replace(/\p{L}/u, (ch) => ch.toUpperCase());
+  // Someone who types "i" instead of "I" does it everywhere.
+  if (/(^|[^\p{L}])i([^\p{L}]|$)/u.test(real) && !/\bI\b/.test(real)) d = d.replace(/\bI\b/g, "i");
   const realEnd = real.trim().slice(-1);
   if (!/[.!?…]/.test(realEnd)) d = d.replace(/(?<!\.)\.$/, "");
   else if (realEnd === "." && !/[.!?…]$/.test(d)) d += ".";
