@@ -204,6 +204,7 @@ function syncRating(value) {
 }
 
 let draftQuestion = null;
+let jokeDraft = false;
 function writing() {
   const w = S.writing;
   if (!w) {
@@ -214,6 +215,7 @@ function writing() {
     // New question (new round or shuffled): start a fresh answer.
     draftQuestion = w.question;
     draft = "";
+    jokeDraft = false;
     editing = false;
   }
   if (w.answer && !editing) {
@@ -221,12 +223,14 @@ function writing() {
       `writing:done:${w.question}:${w.answer}`,
       `<div class="qcard"><div class="question">${esc(w.question)}</div>
          <div class="muted" style="font-size:.9rem">Your answer</div>
-         <div style="font-size:1.2rem;font-weight:600;margin:4px 0 16px">${esc(w.answer)}</div>
+         <div style="font-size:1.2rem;font-weight:600;margin:4px 0 ${w.joke ? 6 : 16}px">${esc(w.answer)}</div>
+         ${w.joke ? '<div class="muted" style="font-size:.85rem;margin-bottom:14px">😂 Marked as a joke</div>' : ""}
          <div class="tools"><button class="btn ghost small" id="editBtn">Edit</button>${rateRow("Rate this question")}</div></div>
        <div class="big-msg"><div><span class="emoji">✅</span>Got it! Waiting for everyone else…</div></div>`,
     ) && ($("#editBtn").onclick = () => {
       editing = true;
       draft = w.answer;
+      jokeDraft = !!w.joke;
       renderKey = null;
       writing();
     });
@@ -245,6 +249,7 @@ function writing() {
        </div>
        <textarea id="answer" class="text-input" maxlength="200" placeholder="Type how you'd actually say it…"></textarea>
        <div class="counter"><span id="cnt">0</span>/200</div>
+       <button type="button" class="joke-toggle" id="jokeBtn" aria-pressed="false"><span class="box"></span><span>😂 This is a joke answer<em class="joke-note">If your answer is meant to be funny, check this so it's better disguised among the fakes.</em></span></button>
        <button class="btn" id="sendBtn" style="width:100%">Submit answer</button>
      </div>
      <p class="muted center" style="font-size:.9rem">Write it the way you'd actually say it. Fake answers get mixed in with yours!</p>`,
@@ -263,11 +268,21 @@ function writing() {
     $("#shuffleBtn").disabled = true;
     send({ t: "shuffle" });
   };
+  const jokeBtn = $("#jokeBtn");
+  const syncJoke = () => {
+    jokeBtn.classList.toggle("on", jokeDraft);
+    jokeBtn.setAttribute("aria-pressed", String(jokeDraft));
+  };
+  syncJoke();
+  jokeBtn.onclick = () => {
+    jokeDraft = !jokeDraft;
+    syncJoke();
+  };
   $("#sendBtn").onclick = () => {
     const text = ta.value.trim();
     if (!text) return toast("Type an answer first.");
     editing = false;
-    send({ t: "answer", text });
+    send({ t: "answer", text, joke: jokeDraft });
   };
 }
 

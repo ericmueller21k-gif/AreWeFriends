@@ -140,6 +140,8 @@ export interface DecoyRequest {
   roomNames: string[];
   question: string;
   answer: string;
+  /** The player ticked "this is a joke answer". */
+  joke?: boolean;
   earlierAnswers: { question: string; answer: string }[];
 }
 
@@ -241,7 +243,10 @@ export async function generateDecoys(
   };
   const context =
     `<question>${req.question}</question>\n<real_answer>${req.answer}</real_answer>` +
-    `\n<players_in_room>${req.roomNames.join(", ")}</players_in_room>`;
+    `\n<players_in_room>${req.roomNames.join(", ")}</players_in_room>` +
+    (req.joke
+      ? `\n<player_marked_as_joke>The player marked this answer as a JOKE, not a sincere answer. Every fake must be an equally funny, deadpan joke answer in the same spirit and at the same level of absurdity or crudeness (e.g. "showering" as a skill you have no talent for gets "brushing my teeth", "walking in a straight line", "breathing"). Sincere fakes next to it would give it away.</player_marked_as_joke>`
+      : "");
 
   let candidates: string[];
   try {

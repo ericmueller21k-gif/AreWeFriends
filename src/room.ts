@@ -70,6 +70,8 @@ interface Item {
   decoys?: string[] | null;
   /** The answer text those decoys were written for (an edited answer needs new ones). */
   decoysFor?: string | null;
+  /** The player marked their answer as a joke, so the fakes should be jokes too. */
+  joke?: boolean;
   /** Hidden extra fakes the player can swap in during the swap step. */
   spares?: string[];
   swapsUsed?: number;
@@ -125,6 +127,11 @@ function shuffle<T>(arr: T[]): T[] {
   return a;
 }
 
+/** Fakes are written for a specific answer + joke flag; changing either means new fakes. */
+function decoyKey(item: { answer: string | null; joke?: boolean }): string {
+  return `${item.answer ?? ""}\u0000${item.joke ? 1 : 0}`;
+}
+
 function clamp(n: unknown, lo: number, hi: number, fallback: number): number {
   const v = Math.round(Number(n));
   return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
@@ -133,7 +140,7 @@ function clamp(n: unknown, lo: number, hi: number, fallback: number): number {
 export class Room extends DurableObject<Env> {
   private s: State | null = null;
   private shuffling = new Set<string>(); // guards against double-taps while a new question loads
-  private pendingDecoys = new Map<string, { answer: string; done: Promise<void> }>();
+  private pendingDecoys = new Map<string, { key: string; done: Promise<void> }>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -368,6 +375,7 @@ export class Room extends DurableObject<Env> {
         const text = String(msg.text ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_ANSWER);
         if (!text) return this.send(ws, { t: "error", message: "Type an answer first." });
         item.answer = text;
+        item.joke = msg.joke === true;
         await this.save();
         // Start writing this player's fakes now, while others are still answering.
         this.ctx.waitUntil(this.ensureDecoys(pid));
@@ -615,11 +623,11 @@ export class Room extends DurableObject<Env> {
     if (!this.s || this.s.gen !== gen || this.s.phase !== "generating") return;
 
     for (const it of subjects) {
-      if (it.decoysFor !== it.answer || !it.decoys?.length) {
+      if (it.decoysFor !== decoyKey(it) || !it.decoys?.length) {
         const res = await generateDecoys(undefined, this.decoyRequest(it));
         it.decoys = res.decoys;
         it.spares = res.spares;
-        it.decoysFor = it.answer;
+        it.decoysFor = decoyKey(it);
         s.aiSource = "fallback";
       }
       it.swapsUsed = 0;
@@ -683,6 +691,7 @@ export class Room extends DurableObject<Env> {
       roomNames: s.players.map((p) => p.name),
       question: item.question,
       answer: item.answer!,
+      joke: !!item.joke,
       earlierAnswers: s.history[item.subjectId] ?? [],
     };
   }
@@ -693,19 +702,19 @@ export class Room extends DurableObject<Env> {
    */
   private ensureDecoys(pid: string): Promise<void> {
     const item = this.s?.items[pid];
-    const answer = item?.answer;
-    if (!item || !answer) return Promise.resolve();
-    if (item.decoys?.length && item.decoysFor === answer) return Promise.resolve();
+    if (!item?.answer) return Promise.resolve();
+    const key = decoyKey(item);
+    if (item.decoys?.length && item.decoysFor === key) return Promise.resolve();
     const pending = this.pendingDecoys.get(pid);
-    if (pending && pending.answer === answer) return pending.done;
+    if (pending && pending.key === key) return pending.done;
 
     const done = generateDecoys(this.env.ANTHROPIC_API_KEY, this.decoyRequest(item))
       .then(async (res) => {
-        // Ignore results for an answer that was edited, or a round that's over.
-        if (this.s?.items[pid] !== item || item.answer !== answer) return;
+        // Ignore results for an answer that was edited (or re-flagged), or a round that's over.
+        if (this.s?.items[pid] !== item || decoyKey(item) !== key) return;
         item.decoys = res.decoys;
         item.spares = res.spares;
-        item.decoysFor = answer;
+        item.decoysFor = key;
         if (res.source === "fallback") this.s.aiSource = "fallback";
         await this.save();
       })
@@ -713,7 +722,7 @@ export class Room extends DurableObject<Env> {
       .finally(() => {
         if (this.pendingDecoys.get(pid)?.done === done) this.pendingDecoys.delete(pid);
       });
-    this.pendingDecoys.set(pid, { answer, done });
+    this.pendingDecoys.set(pid, { key, done });
     return done;
   }
 
@@ -966,6 +975,7 @@ export class Room extends DurableObject<Env> {
         ? {
             question: item.question,
             answer: item.answer,
+            joke: !!item.joke,
             shuffles: item.shuffles ?? 0,
             maxShuffles: MAX_SHUFFLES,
             rating: s.ratings?.[pid]?.[item.question] ?? 0,
