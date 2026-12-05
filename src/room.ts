@@ -35,6 +35,10 @@ const SPOTLIGHT_LINES = [
 const BANK_READY = 40;
 const FRESH_RATE = 0.3;
 const MAX_SHUFFLES = 5; // per player per round
+// Imposters: when on, questions can only be shuffled in the first 30s of a round, so each
+// imposter can see their target's question in time; imposters get at least 30s after answers.
+const SHUFFLE_LOCK_MS = 30_000;
+const IMPOSTER_MIN_SECONDS = 30;
 const MAX_SWAPS = 5; // fake-answer swaps per player per round (one hidden spare each)
 const COLORS = ["#ff4f79", "#ffb627", "#3ddc97", "#46b1ff", "#b388ff", "#ff7a3d", "#21d4d4", "#f7e04b"];
 
@@ -49,6 +53,8 @@ interface Settings {
   swapSeconds: number; // time to review/swap the fakes written for you (0 = skip this step)
   /** "tv": the TV shows the countdown, reveals and scores. "phones": every phone shows them (no TV needed). */
   mode: "tv" | "phones";
+  /** Each player secretly writes one fake answer as another player, once per game (3+ players). */
+  imposters: boolean;
 }
 
 interface Player {
@@ -74,6 +80,10 @@ interface Item {
   decoysFor?: string | null;
   /** The player marked their answer as a joke, so the fakes should be jokes too. */
   joke?: boolean;
+  /** Imposter for this answer this round, their fake, and where it ended up in the options. */
+  imposterId?: string | null;
+  imposterFake?: string | null;
+  imposterIndex?: number | null;
   /** Hidden extra fakes the player can swap in during the swap step. */
   spares?: string[];
   swapsUsed?: number;
@@ -104,6 +114,10 @@ interface State {
   ratings: Record<string, Record<string, 1 | -1>>;
   /** Whole-game "who knows who": guesserId -> subjectId -> picks made / picks right. */
   pairs?: Record<string, Record<string, { right: number; total: number }>>;
+  /** Who is whose imposter in which round (set at game start). */
+  imposterPlan?: { imposterId: string; targetId: string; round: number }[];
+  /** When the shuffle lock kicks in this round (so imposters can see their target's question). */
+  lockAt?: number | null;
 }
 
 type Attachment = { role: "tv" } | { role: "player"; pid: string } | { role: "none" };
@@ -116,6 +130,7 @@ const DEFAULT_SETTINGS: Settings = {
   autoAdvance: true,
   swapSeconds: 30,
   mode: "tv",
+  imposters: false,
 };
 
 function rid(len = 16): string {
@@ -135,6 +150,23 @@ function shuffle<T>(arr: T[]): T[] {
 /** Fakes are written for a specific answer + joke flag; changing either means new fakes. */
 function decoyKey(item: { answer: string | null; joke?: boolean }): string {
   return `${item.answer ?? ""}\u0000${item.joke ? 1 : 0}`;
+}
+
+/**
+ * Every player is an imposter exactly once: a random derangement (nobody targets themselves,
+ * everyone is targeted once), spread evenly over rounds 2..N (round 1 when there's only one).
+ */
+function makeImposterPlan(ids: string[], rounds: number) {
+  let targets: string[];
+  do targets = shuffle(ids);
+  while (targets.some((t, i) => t === ids[i]));
+  const first = rounds >= 2 ? 2 : 1;
+  const span = rounds - first + 1;
+  return shuffle(ids.map((_, i) => i)).map((i, k) => ({
+    imposterId: ids[i],
+    targetId: targets[i],
+    round: first + Math.floor((k * span) / ids.length),
+  }));
 }
 
 function clamp(n: unknown, lo: number, hi: number, fallback: number): number {
@@ -262,6 +294,10 @@ export class Room extends DurableObject<Env> {
     const s = this.s;
     if (!s) return;
     const now = Date.now();
+    if (s.lockAt && now >= s.lockAt - 100) {
+      s.lockAt = null;
+      this.broadcast();
+    }
     if (s.deadline && now >= s.deadline - 100) {
       s.deadline = null;
       await this.onDeadline();
@@ -350,12 +386,13 @@ export class Room extends DurableObject<Env> {
         const n = msg.settings ?? {};
         s.settings = {
           secondsPerQuestion: clamp(n.secondsPerQuestion ?? cur.secondsPerQuestion, 10, 120, cur.secondsPerQuestion),
-          writeSeconds: clamp(n.writeSeconds ?? cur.writeSeconds, 30, 300, cur.writeSeconds),
+          writeSeconds: clamp(n.writeSeconds ?? cur.writeSeconds, 60, 300, Math.max(60, cur.writeSeconds)),
           rounds: clamp(n.rounds ?? cur.rounds, 1, 5, cur.rounds),
           vibe: VIBES.includes(n.vibe) ? n.vibe : cur.vibe,
           autoAdvance: typeof n.autoAdvance === "boolean" ? n.autoAdvance : cur.autoAdvance,
           swapSeconds: n.swapSeconds === 0 ? 0 : clamp(n.swapSeconds ?? cur.swapSeconds ?? 30, 10, 120, cur.swapSeconds ?? 30),
           mode: n.mode === "phones" || n.mode === "tv" ? n.mode : (cur.mode ?? "tv"),
+          imposters: typeof n.imposters === "boolean" ? n.imposters : !!cur.imposters,
         };
         await this.save();
         this.broadcast();
@@ -372,6 +409,7 @@ export class Room extends DurableObject<Env> {
         s.round = 0;
         s.history = {};
         s.pairs = {};
+        s.imposterPlan = s.settings.imposters && s.players.length >= 3 ? makeImposterPlan(s.players.map((p) => p.id), s.settings.rounds) : [];
         await this.startRound();
         return;
       }
@@ -396,6 +434,8 @@ export class Room extends DurableObject<Env> {
         if (!pid || s.phase !== "writing" || this.shuffling.has(pid)) return;
         const item = s.items[pid];
         if (!item || (item.shuffles ?? 0) >= MAX_SHUFFLES) return;
+        if (s.settings.imposters && Date.now() >= s.phaseStartedAt + SHUFFLE_LOCK_MS)
+          return this.send(ws, { t: "error", message: "Questions lock after 30 seconds." });
         this.shuffling.add(pid);
         try {
           const old = item.question;
@@ -443,6 +483,23 @@ export class Room extends DurableObject<Env> {
         } catch (err) {
           console.error("bank rate failed", err);
         }
+        return;
+      }
+
+      case "imposter": {
+        // The imposter writes (or rewrites) their fake answer for their target.
+        if (!pid || !["writing", "generating", "swapping"].includes(s.phase)) return;
+        const item = Object.values(s.items).find((it) => it.imposterId === pid);
+        if (!item) return;
+        const target = s.players.find((p) => p.id === item.subjectId);
+        if (!this.targetLocked(item)) return this.send(ws, { t: "error", message: `${target?.name ?? "Their"} question isn't locked yet.` });
+        const text = String(msg.text ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_ANSWER);
+        if (!text) return this.send(ws, { t: "error", message: "Type a fake answer first." });
+        if (item.answer && text.toLowerCase() === item.answer.toLowerCase())
+          return this.send(ws, { t: "error", message: `That's exactly what ${target?.name ?? "they"} wrote. Try something else.` });
+        item.imposterFake = text;
+        await this.save();
+        if (!(await this.checkAllDone())) this.broadcast();
         return;
       }
 
@@ -557,11 +614,38 @@ export class Room extends DurableObject<Env> {
       s.items[p.id] = { subjectId: p.id, question, answer: null, options: null, correct: 0, shuffles: 0 };
       s.usedQuestions.push(question);
     });
+    for (const plan of s.imposterPlan ?? []) {
+      const item = s.items[plan.targetId];
+      if (plan.round === s.round && item && s.players.some((p) => p.id === plan.imposterId)) {
+        item.imposterId = plan.imposterId;
+        item.imposterFake = null;
+        item.imposterIndex = null;
+      }
+    }
     s.phase = "writing";
     s.phaseStartedAt = Date.now();
     s.deadline = Date.now() + s.settings.writeSeconds * 1000;
+    // Wake up when questions lock, so imposters see their target's question right away.
+    s.lockAt = Object.values(s.items).some((it) => it.imposterId) ? s.phaseStartedAt + SHUFFLE_LOCK_MS : null;
     await this.save();
     this.broadcast();
+  }
+
+  /** The imposter can see the target's question once it can no longer change. */
+  private targetLocked(item: Item): boolean {
+    const s = this.s!;
+    return s.phase !== "writing" || !!item.answer || Date.now() >= s.phaseStartedAt + SHUFFLE_LOCK_MS;
+  }
+
+  /** Items whose imposter still owes a fake (and is around to write it). */
+  private pendingImposters(): Item[] {
+    const s = this.s!;
+    const connected = this.connectedIds();
+    return Object.values(s.items).filter((it) => it.answer && it.imposterId && connected.has(it.imposterId) && !this.usableImposterFake(it));
+  }
+
+  private usableImposterFake(item: Item): boolean {
+    return !!item.imposterFake && !!item.answer && item.imposterFake.toLowerCase() !== item.answer.toLowerCase();
   }
 
   private bank() {
@@ -642,11 +726,14 @@ export class Room extends DurableObject<Env> {
       it.swapDone = false;
     }
 
-    if (subjects.length && s.settings.swapSeconds > 0) {
+    const imposters = this.pendingImposters().length > 0;
+    if (subjects.length && (s.settings.swapSeconds > 0 || imposters)) {
       // Each player sees the fakes written for them and can swap out any that give them away.
+      // Imposters still writing get at least IMPOSTER_MIN_SECONDS here.
+      if (!(s.settings.swapSeconds > 0)) for (const it of subjects) it.swapDone = true; // swap step off: only imposters
       s.phase = "swapping";
       s.phaseStartedAt = Date.now();
-      s.deadline = Date.now() + s.settings.swapSeconds * 1000;
+      s.deadline = Date.now() + Math.max(s.settings.swapSeconds || 0, imposters ? IMPOSTER_MIN_SECONDS : 0) * 1000;
       await this.save();
       this.broadcast();
       return;
@@ -666,14 +753,24 @@ export class Room extends DurableObject<Env> {
       console.error("bank answered failed", err);
     }
     for (const it of subjects) {
+      it.imposterIndex = null;
+      if (this.usableImposterFake(it)) {
+        // Quietly swap one of the fakes for the imposter's (the one it duplicates, if any).
+        const fake = it.imposterFake!;
+        let slot = it.decoys!.findIndex((d) => d.toLowerCase() === fake.toLowerCase());
+        if (slot < 0) slot = Math.floor(Math.random() * it.decoys!.length);
+        it.decoys![slot] = fake;
+      }
       const options = shuffle([it.answer!, ...it.decoys!]);
       it.options = options;
       it.correct = options.indexOf(it.answer!);
+      if (this.usableImposterFake(it)) it.imposterIndex = options.indexOf(it.imposterFake!);
       (s.history[it.subjectId] ??= []).push({ question: it.question, answer: it.answer! });
     }
 
     const subjectIds = subjects.map((it) => it.subjectId);
-    for (const p of s.players) s.orders[p.id] = shuffle(subjectIds.filter((id) => id !== p.id));
+    // Imposters saw their target's real answer, so they sit that one out.
+    for (const p of s.players) s.orders[p.id] = shuffle(subjectIds.filter((id) => id !== p.id && s.items[id].imposterId !== p.id));
     const maxQuestions = Math.max(0, ...Object.values(s.orders).map((o) => o.length));
 
     if (maxQuestions === 0) {
@@ -747,7 +844,7 @@ export class Room extends DurableObject<Env> {
       }
     } else if (s.phase === "swapping") {
       const active = s.players.filter((p) => connected.has(p.id) && s.items[p.id]?.decoys?.length);
-      if (active.every((p) => s.items[p.id].swapDone)) {
+      if (active.every((p) => s.items[p.id].swapDone) && this.pendingImposters().length === 0) {
         await this.beginGuessing();
         return true;
       }
@@ -830,6 +927,15 @@ export class Room extends DurableObject<Env> {
         p.roundPoints += 1;
       }
     }
+    // Imposter: +1 for every vote their fake stole.
+    if (item.imposterIndex !== null && item.imposterIndex !== undefined) {
+      const imp = s.players.find((p) => p.id === item.imposterId);
+      const stolen = s.players.filter((p) => p.id !== subj && s.picks[p.id]?.[subj] === item.imposterIndex).length;
+      if (imp) {
+        imp.score += stolen;
+        imp.roundPoints += stolen;
+      }
+    }
   }
 
   private setRevealDeadline() {
@@ -846,7 +952,7 @@ export class Room extends DurableObject<Env> {
     const subj = s.revealOrder[index];
     const item = s.items[subj];
     if (!item?.options) return null;
-    const guessers = s.players.filter((p) => p.id !== subj);
+    const guessers = s.players.filter((p) => p.id !== subj && p.id !== item.imposterId);
     const wrong = guessers.filter((p) => s.picks[p.id]?.[subj] !== item.correct);
     if (wrong.length !== 1) return null;
     const who = wrong[0];
@@ -923,7 +1029,8 @@ export class Room extends DurableObject<Env> {
       if (s.phase === "writing") return { ...base, done: !!s.items[p.id]?.answer };
       if (s.phase === "swapping") {
         const it = s.items[p.id];
-        return { ...base, done: !it?.decoys?.length || !!it.swapDone };
+        const owesFake = Object.values(s.items).some((x) => x.imposterId === p.id && x.answer && !this.usableImposterFake(x));
+        return { ...base, done: (!it?.decoys?.length || !!it.swapDone) && !owesFake };
       }
       if (s.phase === "guessing") {
         const total = s.orders[p.id]?.length ?? 0;
@@ -946,7 +1053,7 @@ export class Room extends DurableObject<Env> {
       const pick = s.picks[p.id]?.[subj];
       if (p.id !== subj && pick !== undefined) voters[pick].push({ id: p.id, name: p.name, color: p.color });
     }
-    const guessers = s.players.filter((p) => p.id !== subj).length;
+    const guessers = s.players.filter((p) => p.id !== subj && p.id !== item.imposterId).length;
     return {
       index: s.revealIndex,
       total: s.revealOrder.length,
@@ -959,6 +1066,12 @@ export class Room extends DurableObject<Env> {
       correctCount: voters[item.correct].length,
       guessers,
       spotlight: this.spotlightFor(s.revealIndex),
+      imposter: (() => {
+        if (item.imposterIndex === null || item.imposterIndex === undefined) return null;
+        const imp = s.players.find((p) => p.id === item.imposterId);
+        if (!imp) return null;
+        return { id: imp.id, name: imp.name, color: imp.color, index: item.imposterIndex, votes: voters[item.imposterIndex].length };
+      })(),
     };
   }
 
@@ -1056,14 +1169,33 @@ export class Room extends DurableObject<Env> {
             answer: item.answer,
             joke: !!item.joke,
             shuffles: item.shuffles ?? 0,
+            shuffleLockAt: s.settings.imposters ? s.phaseStartedAt + SHUFFLE_LOCK_MS : null,
             maxShuffles: MAX_SHUFFLES,
             rating: s.ratings?.[pid]?.[item.question] ?? 0,
           }
         : null;
     }
+    // Imposter duty this round (from the start of answering until guessing begins).
+    if (["writing", "generating", "swapping"].includes(s.phase)) {
+      const target = Object.values(s.items).find((it) => it.imposterId === pid);
+      if (target) {
+        const tp = s.players.find((p) => p.id === target.subjectId);
+        const locked = this.targetLocked(target);
+        view.imposter = {
+          targetName: tp?.name ?? "someone",
+          targetColor: tp?.color ?? "#fff",
+          locked,
+          lockAt: s.phase === "writing" ? s.phaseStartedAt + SHUFFLE_LOCK_MS : null,
+          question: locked ? target.question : null,
+          targetAnswer: locked ? target.answer : null,
+          fake: target.imposterFake ?? null,
+          conflict: !!target.imposterFake && !!target.answer && target.imposterFake.toLowerCase() === target.answer.toLowerCase(),
+        };
+      }
+    }
     if (s.phase === "swapping") {
       const item = s.items[pid];
-      view.swapping = item?.decoys?.length
+      view.swapping = item?.decoys?.length && !(s.settings.swapSeconds === 0)
         ? {
             question: item.question,
             answer: item.answer,
@@ -1120,7 +1252,7 @@ export class Room extends DurableObject<Env> {
     const s = this.s;
     if (!s) return;
     await this.ctx.storage.put("state", s);
-    const next = s.deadline ?? s.lastActivity + IDLE_MS;
+    const next = Math.min(...[s.deadline, s.lockAt, s.lastActivity + IDLE_MS].filter((t): t is number => !!t));
     await this.ctx.storage.setAlarm(Math.max(Date.now() + 50, next));
   }
 }
