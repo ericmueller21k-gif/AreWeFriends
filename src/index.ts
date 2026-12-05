@@ -15,10 +15,15 @@ export default {
     const url = new URL(req.url);
 
     if (url.pathname === "/api/create" && req.method === "POST") {
+      let mode = "tv";
+      try {
+        const body = (await req.json()) as { mode?: string };
+        if (body?.mode === "phones") mode = "phones";
+      } catch {}
       for (let attempt = 0; attempt < 8; attempt++) {
         const code = makeCode();
         const stub = env.ROOM.get(env.ROOM.idFromName(code));
-        const res = await stub.fetch("https://room/init", { method: "POST", body: JSON.stringify({ code }) });
+        const res = await stub.fetch("https://room/init", { method: "POST", body: JSON.stringify({ code, mode }) });
         if (res.ok) return Response.json({ code });
       }
       return Response.json({ error: "Could not allocate a room code. Try again." }, { status: 503 });

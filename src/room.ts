@@ -47,6 +47,8 @@ interface Settings {
   vibe: Vibe;
   autoAdvance: boolean; // reveal screens advance by themselves
   swapSeconds: number; // time to review/swap the fakes written for you (0 = skip this step)
+  /** "tv": the TV shows the countdown, reveals and scores. "phones": every phone shows them (no TV needed). */
+  mode: "tv" | "phones";
 }
 
 interface Player {
@@ -111,6 +113,7 @@ const DEFAULT_SETTINGS: Settings = {
   vibe: "mixed",
   autoAdvance: true,
   swapSeconds: 30,
+  mode: "tv",
 };
 
 function rid(len = 16): string {
@@ -156,7 +159,7 @@ export class Room extends DurableObject<Env> {
     const op = url.pathname.split("/").pop();
 
     if (op === "init" && req.method === "POST") {
-      const { code } = (await req.json()) as { code: string };
+      const { code, mode } = (await req.json()) as { code: string; mode?: string };
       if (this.s && Date.now() - this.s.lastActivity < IDLE_MS) return new Response("taken", { status: 409 });
       const now = Date.now();
       this.s = {
@@ -164,7 +167,7 @@ export class Room extends DurableObject<Env> {
         createdAt: now,
         lastActivity: now,
         phase: "lobby",
-        settings: { ...DEFAULT_SETTINGS },
+        settings: { ...DEFAULT_SETTINGS, mode: mode === "phones" ? "phones" : "tv" },
         players: [],
         round: 0,
         usedQuestions: [],
@@ -349,6 +352,7 @@ export class Room extends DurableObject<Env> {
           vibe: VIBES.includes(n.vibe) ? n.vibe : cur.vibe,
           autoAdvance: typeof n.autoAdvance === "boolean" ? n.autoAdvance : cur.autoAdvance,
           swapSeconds: n.swapSeconds === 0 ? 0 : clamp(n.swapSeconds ?? cur.swapSeconds ?? 30, 10, 120, cur.swapSeconds ?? 30),
+          mode: n.mode === "phones" || n.mode === "tv" ? n.mode : (cur.mode ?? "tv"),
         };
         await this.save();
         this.broadcast();
