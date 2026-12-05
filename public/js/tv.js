@@ -1,4 +1,4 @@
-import { $, esc, initial, connect, secondsLeft, now, toast, VIBE_LABELS, knowsHighlightsHtml, knowsListHtml, knowsGridHtml } from "/js/common.js";
+import { $, esc, initial, connect, secondsLeft, now, toast, VIBE_LABELS, knowsHighlightsHtml, knowsListHtml, knowsGridHtml, revealTimes } from "/js/common.js";
 
 const main = $("#main");
 const roomtag = $("#roomtag");
@@ -189,7 +189,8 @@ function settingsHTML() {
   return `
     <label>Vibe <select data-k="vibe">${opt(Object.keys(VIBE_LABELS), st.vibe, (v) => VIBE_LABELS[v])}</select></label>
     <label>Rounds <select data-k="rounds">${opt([1, 2, 3, 4, 5], st.rounds)}</select></label>
-    <label>Answer time <select data-k="writeSeconds">${opt([45, 60, 90, 120, 180], st.writeSeconds, (v) => `${v}s`)}</select></label>
+    <label>Answer time <select data-k="writeSeconds">${opt([60, 90, 120, 180], st.writeSeconds, (v) => `${v}s`)}</select></label>
+    <label>Imposters <select data-k="imposters">${opt(["false", "true"], String(!!st.imposters), (v) => (v === "true" ? "On" : "Off"))}</select></label>
     <label>Guess time <select data-k="secondsPerQuestion">${opt([15, 20, 30, 45, 60], st.secondsPerQuestion, (v) => `${v}s / question`)}</select></label>
     <label>Screen <select data-k="mode">${opt(["tv", "phones"], st.mode ?? "tv", (v) => (v === "tv" ? "TV + phones" : "Phones only"))}</select></label>
     <label>Swap time <select data-k="swapSeconds">${opt([0, 15, 30, 45, 60], st.swapSeconds ?? 30, (v) => (v ? `${v}s` : "Off"))}</select></label>
@@ -206,7 +207,7 @@ function upLobby() {
     settings.querySelectorAll("select").forEach((sel) => {
       sel.onchange = () => {
         const k = sel.dataset.k;
-        const v = k === "vibe" || k === "mode" ? sel.value : k === "autoAdvance" ? sel.value === "true" : Number(sel.value);
+        const v = k === "vibe" || k === "mode" ? sel.value : k === "autoAdvance" || k === "imposters" ? sel.value === "true" : Number(sel.value);
         send({ t: "settings", settings: { [k]: v } });
         sel.blur();
       };
@@ -342,6 +343,7 @@ function upReveal() {
       <div class="about">About ${esc(r.subjectName)}</div>
       <div class="question">${esc(r.question)}</div>
       <div class="count">${r.index + 1} of ${r.total}</div>
+      <div id="impBanner"></div>
     </div>
     <div class="options">
       ${r.options
@@ -358,7 +360,15 @@ function upReveal() {
   const opts = [...area.querySelectorAll(".option")];
   const at = (ms, fn) => revealTimers.push(setTimeout(fn, ms));
   opts.forEach((el, i) => at(300 + i * 450, () => { el.classList.add("in"); beep(440 + i * 60, 0.07, "triangle", 0.06); }));
-  const tReveal = 300 + opts.length * 450 + 1600;
+  const { tImp, tReveal } = revealTimes(r);
+  if (r.imposter)
+    at(tImp, () => {
+      const imp = r.imposter;
+      $("#impBanner").innerHTML = `<div class="imp-banner" style="--c:${imp.color}">${esc(imp.name)} was the imposter for ${esc(r.subjectName)}!</div>`;
+      opts[imp.index]?.classList.add("imposter");
+      opts[imp.index]?.insertAdjacentHTML("beforeend", `<div class="imp-tag">IMPOSTER: ${esc(imp.name)}</div>`);
+      [523, 415, 330].forEach((f, i) => setTimeout(() => beep(f, 0.18, "square", 0.07), i * 160));
+    });
   at(tReveal, () => {
     opts.forEach((el, i) => {
       if (i === r.correct) {
@@ -386,6 +396,7 @@ function upReveal() {
           : c === 0
             ? `Nobody knows ${r.subjectName}?! 😬`
             : `${c} of ${r.guessers} know the real ${r.subjectName}.`;
+    if (r.imposter?.votes) $("#verdict").textContent += ` ${r.imposter.name} stole ${r.imposter.votes} vote${r.imposter.votes === 1 ? "" : "s"}.`;
   });
   if (r.spotlight) at(tReveal + 3200, () => showSpotlight(r));
 }

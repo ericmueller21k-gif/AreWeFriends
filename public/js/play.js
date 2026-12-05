@@ -1,4 +1,4 @@
-import { $, esc, connect, secondsLeft, toast, VIBE_LABELS, knowsHighlightsHtml, knowsListHtml, knowsLineHtml } from "/js/common.js";
+import { $, esc, connect, secondsLeft, now, toast, VIBE_LABELS, knowsHighlightsHtml, knowsListHtml, knowsLineHtml, revealTimes } from "/js/common.js";
 
 const code = (new URLSearchParams(location.search).get("code") || "").toUpperCase();
 if (!/^[A-Z]{4}$/.test(code)) location.href = "/";
@@ -119,6 +119,19 @@ function updateClock() {
     clock.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
     clock.classList.toggle("urgent", left <= 10);
   }
+  // Imposter games: shuffles lock 30s in.
+  const sb = $("#shuffleBtn");
+  const lockAt = S?.phase === "writing" && S.writing?.shuffleLockAt;
+  if (sb && lockAt) {
+    const secs = Math.ceil((lockAt - now()) / 1000);
+    if (secs > 0) sb.textContent = `🔀 Shuffle ${S.writing.shuffles}/${S.writing.maxShuffles} · ${secs}s`;
+    else {
+      sb.textContent = "Shuffles locked";
+      sb.disabled = true;
+    }
+  }
+  const il = $("#impLockLeft");
+  if (il && S?.imposter?.lockAt) il.textContent = Math.max(0, Math.ceil((S.imposter.lockAt - now()) / 1000));
 }
 setInterval(updateClock, 250);
 
@@ -137,6 +150,19 @@ const buzz = () => navigator.vibrate?.(60);
 // ---------- Render ----------
 function render() {
   header();
+  const imp = S.imposter;
+  if (impRound !== S.round) {
+    impRound = S.round;
+    impDraft = "";
+    impSeenAnswer = null;
+  }
+  if (imp?.targetAnswer && imp.targetAnswer !== impSeenAnswer) {
+    if (impSeenAnswer !== null || S.phase === "writing") {
+      buzz();
+      toast(`${imp.targetName} answered. Check it and edit your fake if you want.`);
+    }
+    impSeenAnswer = imp.targetAnswer;
+  }
   updateClock();
   const fn = { lobby: lobby, prepping: prepping, writing: writing, generating: generating, swapping: swapping, guessing: guessing, lookup: lookup, reveal: reveal, scores: scores }[S.phase];
   fn?.();
@@ -183,8 +209,9 @@ function lobby() {
         <h3>You're the VIP: you run the game</h3>
         <label>Vibe <select data-k="vibe">${opt(Object.keys(VIBE_LABELS), st.vibe, (v) => VIBE_LABELS[v])}</select></label>
         <label>Rounds <select data-k="rounds">${opt([1, 2, 3, 4, 5], st.rounds)}</select></label>
-        <label>Answer time <select data-k="writeSeconds">${opt([45, 60, 90, 120, 180], st.writeSeconds, (v) => `${v}s`)}</select></label>
+        <label>Answer time <select data-k="writeSeconds">${opt([60, 90, 120, 180], st.writeSeconds, (v) => `${v}s`)}</select></label>
         <label>Guess time <select data-k="secondsPerQuestion">${opt([15, 20, 30, 45, 60], st.secondsPerQuestion, (v) => `${v}s / question`)}</select></label>
+        <label>Imposters <select data-k="imposters">${opt(["false", "true"], String(!!st.imposters), (v) => (v === "true" ? "On" : "Off"))}</select></label>
         <label>Screen <select data-k="mode">${opt(["tv", "phones"], st.mode ?? "tv", (v) => (v === "tv" ? "TV + phones" : "Phones only"))}</select></label>
         <label>Swap time <select data-k="swapSeconds">${opt([0, 15, 30, 45, 60], st.swapSeconds ?? 30, (v) => (v ? `${v}s` : "Off"))}</select></label>
         <button class="btn pink" id="startBtn" style="width:100%;margin-top:6px" ${S.players.length < S.minPlayers ? "disabled" : ""}>Start game (${S.players.length} players)</button>
@@ -197,7 +224,8 @@ function lobby() {
   screen.querySelectorAll("select").forEach((sel) => {
     sel.onchange = () => {
       const k = sel.dataset.k;
-      send({ t: "settings", settings: { [k]: k === "vibe" || k === "mode" ? sel.value : Number(sel.value) } });
+      const v = k === "vibe" || k === "mode" ? sel.value : k === "imposters" ? sel.value === "true" : Number(sel.value);
+      send({ t: "settings", settings: { [k]: v } });
     };
   });
   $("#startBtn") && ($("#startBtn").onclick = () => send({ t: "start" }));
@@ -244,11 +272,33 @@ function syncRating(value) {
 }
 
 let draftQuestion = null;
+// Imposter duty
+let impDraft = "";
+let impIntroRound = null;
+let impSeenAnswer = null;
+let impRound = null;
 let jokeDraft = false;
 function writing() {
   const w = S.writing;
   if (!w) {
     setScreen("writing:none", `<div class="big-msg"><div><span class="emoji">⏳</span>Hang tight, others are answering.</div></div>`);
+    return;
+  }
+  if (S.imposter && impIntroRound !== S.round) {
+    const imp = S.imposter;
+    setScreen(
+      `imposter:intro:${S.round}`,
+      `<div class="big-msg"><div>
+         <div class="muted" style="font-size:1rem">This round</div>
+         <div style="font-size:1.7rem;font-weight:700;margin:6px 0">You're the imposter for <span style="color:${imp.targetColor}">${esc(imp.targetName)}</span></div>
+         <p class="muted" style="font-size:1rem;margin:10px 0 18px">Answer your own question first. Once ${esc(imp.targetName)}'s question locks, you'll see it and write a fake answer as them. You'll see their real answer when they submit, so you can tweak yours. Every vote your fake steals is +1. Keep it secret.</p>
+         <button class="btn pink" id="impGotIt">Got it</button>
+       </div></div>`,
+    ) && ($("#impGotIt").onclick = () => {
+      impIntroRound = S.round;
+      renderKey = null;
+      writing();
+    });
     return;
   }
   if (w.question !== draftQuestion) {
@@ -259,27 +309,32 @@ function writing() {
     editing = false;
   }
   if (w.answer && !editing) {
-    setScreen(
-      `writing:done:${w.question}:${w.answer}:${waitingOn()}`,
+    const changedDone = setScreen(
+      `writing:done:${w.question}:${w.answer}:${waitingOn()}:${impKey()}`,
       `<div class="qcard"><div class="question">${esc(w.question)}</div>
          <div class="muted" style="font-size:.9rem">Your answer</div>
          <div style="font-size:1.2rem;font-weight:600;margin:4px 0 ${w.joke ? 6 : 16}px">${esc(w.answer)}</div>
          ${w.joke ? '<div class="muted" style="font-size:.85rem;margin-bottom:14px">Marked as a joke</div>' : ""}
          <div class="tools"><button class="btn ghost small" id="editBtn">Edit</button>${rateRow("Rate this question")}</div></div>
-       <div class="big-msg"><div><span class="emoji">✅</span>Got it! Waiting for everyone else…${waitingOn()}</div></div>`,
-    ) && ($("#editBtn").onclick = () => {
-      editing = true;
-      draft = w.answer;
-      jokeDraft = !!w.joke;
-      renderKey = null;
-      writing();
-    });
+       ${impBlock()}
+       <div class="big-msg" style="flex:0;padding:16px"><div><span class="emoji">✅</span>Got it! Waiting for everyone else…${waitingOn()}</div></div>`,
+    );
+    if (changedDone) {
+      $("#editBtn").onclick = () => {
+        editing = true;
+        draft = w.answer;
+        jokeDraft = !!w.joke;
+        renderKey = null;
+        writing();
+      };
+      bindImp();
+    }
     syncRating(w.rating);
     return;
   }
   const left = w.maxShuffles - w.shuffles;
   const changed = setScreen(
-    `writing:edit:${w.question}:${w.shuffles}`,
+    `writing:edit:${w.question}:${w.shuffles}:${impKey()}`,
     `<div class="qcard">
        <div class="about" style="--c:var(--accent)">About you</div>
        <div class="question">${esc(w.question)}</div>
@@ -292,10 +347,12 @@ function writing() {
        <button type="button" class="joke-toggle" id="jokeBtn" aria-pressed="false"><span class="box"></span><span>This is a joke answer<em class="joke-note">If your answer is meant to be funny, check this so it's better disguised among the fakes.</em></span></button>
        <button class="btn" id="sendBtn" style="width:100%">Submit answer</button>
      </div>
+     ${impBlock()}
      <p class="muted center" style="font-size:.9rem">Write it the way you'd actually say it. Fake answers get mixed in with yours!</p>`,
   );
   syncRating(w.rating);
   if (!changed) return;
+  bindImp();
   const ta = $("#answer");
   ta.value = draft;
   $("#cnt").textContent = ta.value.length;
@@ -328,22 +385,22 @@ function writing() {
 
 function generating() {
   editing = false;
-  setScreen("generating", `<div class="big-msg"><div><div class="spinner"></div>Waiting for everyone…</div></div>`);
+  setScreen(`generating:${impKey()}`, `${impBlock()}<div class="big-msg"><div><div class="spinner"></div>Waiting for everyone…</div></div>`) && bindImp();
 }
 
 function swapping() {
   const w = S.swapping;
   if (!w) {
-    setScreen("swapping:none", `<div class="big-msg"><div><span class="emoji">⏳</span>Sit tight, everyone's almost ready.</div></div>`);
+    setScreen(`swapping:none:${impKey()}`, `${impBlock()}<div class="big-msg"><div><span class="emoji">⏳</span>Sit tight, everyone's almost ready.</div></div>`) && bindImp();
     return;
   }
   if (w.done) {
-    setScreen(`swapping:done:${waitingOn()}`, `<div class="big-msg"><div><span class="emoji">✅</span>Locked in!<br><span class="muted" style="font-size:1rem">Waiting for everyone…</span>${waitingOn()}</div></div>`);
+    setScreen(`swapping:done:${waitingOn()}:${impKey()}`, `${impBlock()}<div class="big-msg"><div><span class="emoji">✅</span>Locked in!<br><span class="muted" style="font-size:1rem">Waiting for everyone…</span>${waitingOn()}</div></div>`) && bindImp();
     return;
   }
   const changed = setScreen(
-    `swapping:${w.swapsLeft}:${w.fakes.join("|")}`,
-    `<h2 style="margin-bottom:4px">Here's what you're up against</h2>
+    `swapping:${w.swapsLeft}:${w.fakes.join("|")}:${impKey()}`,
+    `${impBlock()}<h2 style="margin-bottom:4px">Here's what you're up against</h2>
      <p class="muted" style="margin:0 0 12px">These fakes will be mixed in with your answer. Tap one that gives you away to swap it.</p>
      <div class="qcard">
        <div class="question" style="font-size:1.1rem">${esc(w.question)}</div>
@@ -356,6 +413,7 @@ function swapping() {
      <button class="btn pink" id="swapDoneBtn" style="width:100%;margin-top:14px">Done</button>`,
   );
   if (!changed) return;
+  bindImp();
   screen.querySelectorAll("[data-swap]").forEach(
     (b) =>
       (b.onclick = () => {
@@ -486,11 +544,15 @@ function reveal() {
   if (!changed || revealShownKey === key) return;
   revealShownKey = key;
   // Hold the verdict until the TV has revealed it.
-  const delay = 300 + r.options.length * 450 + 1700;
+  const delay = revealTimes(r).tReveal + 100;
   setTimeout(() => {
     if (renderKey !== key) return;
     const el = $("#result");
-    if (aboutMe) {
+    if (r.imposter?.id === S.me) {
+      el.innerHTML = `Your fake stole ${r.imposter.votes} vote${r.imposter.votes === 1 ? "" : "s"}!${r.imposter.votes ? ` +${r.imposter.votes}` : ""}`;
+    } else if (r.imposter && S.myPick === r.imposter.index) {
+      el.innerHTML = `Fooled by ${esc(r.imposter.name)}, the imposter!<br><b>${esc(r.options[r.correct].text)}</b> was the real one.`;
+    } else if (aboutMe) {
       el.innerHTML = `<span class="emoji">👀</span>${r.correctCount} of ${r.guessers} picked your real answer.`;
     } else if (S.myPick === null || S.myPick === undefined) {
       el.innerHTML = `<span class="emoji">🤷</span>You didn't guess this one.`;
@@ -525,6 +587,8 @@ function scores() {
 
 /** Your own result line for the current reveal (shared by both modes' wording). */
 function myResultHtml(r) {
+  if (r.imposter?.id === S.me) return `Your fake stole ${r.imposter.votes} vote${r.imposter.votes === 1 ? "" : "s"}!${r.imposter.votes ? ` +${r.imposter.votes}` : ""}`;
+  if (r.imposter && S.myPick === r.imposter.index) return `Fooled by ${esc(r.imposter.name)}, the imposter!`;
   if (r.subjectId === S.me) return `${r.correctCount} of ${r.guessers} picked your real answer.`;
   if (S.myPick === null || S.myPick === undefined) return "You didn't guess this one.";
   if (S.myPick === r.correct) return `You know ${esc(r.subjectName)}! +1`;
@@ -548,6 +612,7 @@ function revealOnPhone() {
          <div class="question">${esc(r.question)}</div>
          ${rateRow("Good question?")}
        </div>
+       <div id="impBanner"></div>
        <div class="options p-options">
          ${r.options.map((o, i) => `<div class="option" data-i="${i}"><div>${esc(o.text)}</div><div class="voters"></div></div>`).join("")}
        </div>
@@ -571,7 +636,8 @@ function revealOnPhone() {
   const at = (ms, fn) => setTimeout(() => live() && fn(), ms);
   const opts = [...screen.querySelectorAll(".p-options .option")];
   opts.forEach((el, i) => at(300 + i * 450, () => el.classList.add("in")));
-  const tReveal = 300 + opts.length * 450 + 1600;
+  const { tImp, tReveal } = revealTimes(r);
+  if (r.imposter) at(tImp, () => showImposter(r, opts, $("#impBanner")));
   at(tReveal, () =>
     opts.forEach((el, i) => {
       if (i === r.correct) {
@@ -597,6 +663,7 @@ function revealOnPhone() {
           : c === 0
             ? `Nobody knows ${r.subjectName}?!`
             : `${c} of ${r.guessers} know the real ${r.subjectName}.`;
+    if (r.imposter?.votes) $("#verdict").textContent += ` ${r.imposter.name} stole ${r.imposter.votes} vote${r.imposter.votes === 1 ? "" : "s"}.`;
     $("#result").innerHTML = myResultHtml(r);
     if (S.myPick === r.correct && !aboutMe) buzz();
   });
@@ -649,4 +716,60 @@ function scoresOnPhone() {
      ${final && S.knows ? `<h3 class="kw-h" style="margin-top:22px">Who knows who</h3>${knowsHighlightsHtml(S.knows)}${knowsListHtml(S.knows)}` : ""}
      ${isVip() ? `<button class="btn pink" id="nextBtn" style="width:100%;margin-top:18px">${final ? "Back to lobby" : "Next round ▶"}</button>` : '<p class="muted center">Waiting for the VIP to continue.</p>'}`,
   ) && $("#nextBtn") && ($("#nextBtn").onclick = () => send({ t: "next" }));
+}
+
+// ---------- Imposter duty ----------
+
+/** Part of the render key, so the screen redraws when the imposter's situation changes. */
+function impKey() {
+  const i = S.imposter;
+  return i ? `${i.locked}|${i.targetAnswer ?? ""}|${i.fake ?? ""}|${i.conflict}` : "";
+}
+
+function impBlock() {
+  const i = S.imposter;
+  if (!i) return "";
+  const name = esc(i.targetName);
+  let body;
+  if (!i.locked) {
+    body = `<p class="muted" style="margin:0">You'll see ${name}'s question once it locks (in <span id="impLockLeft"></span>s). Answer your own question first.</p>`;
+  } else {
+    body = `<div class="question" style="font-size:1.1rem">${esc(i.question)}</div>
+      ${
+        i.targetAnswer
+          ? `<div class="muted" style="font-size:.85rem">${name}'s real answer</div><div class="real-answer" style="margin-bottom:12px">${esc(i.targetAnswer)}</div>`
+          : `<p class="muted" style="font-size:.9rem;margin:0 0 10px">${name} hasn't answered yet. Write your fake now; you'll see their real answer when they submit and can change yours.</p>`
+      }
+      ${i.conflict ? `<p class="warn">That's exactly what ${name} wrote. Change yours or it won't be used.</p>` : ""}
+      ${i.fake ? `<div class="muted" style="font-size:.85rem">Your fake</div><div class="imp-fake">${esc(i.fake)}</div>` : ""}
+      <textarea id="impAnswer" class="text-input" maxlength="200" placeholder="Answer like ${name} would…" style="min-height:80px"></textarea>
+      <button class="btn pink" id="impSend" style="width:100%;margin-top:10px">${i.fake ? "Update my fake" : "Submit my fake"}</button>`;
+  }
+  return `<div class="qcard imp-card" style="--c:${i.targetColor};margin-top:14px;margin-bottom:14px">
+    <div class="about">You're the imposter for ${name}</div>${body}</div>`;
+}
+
+function bindImp() {
+  const ta = $("#impAnswer");
+  if (!ta) return;
+  ta.value = impDraft;
+  ta.oninput = () => (impDraft = ta.value);
+  $("#impSend").onclick = () => {
+    const text = ta.value.trim();
+    if (!text) return toast("Type a fake answer first.");
+    impDraft = "";
+    send({ t: "imposter", text });
+  };
+  updateClock();
+}
+
+/** Reveal step: name the imposter and tag their fake, before the real answer. */
+function showImposter(r, opts, bannerEl) {
+  const imp = r.imposter;
+  if (bannerEl) bannerEl.innerHTML = `<div class="imp-banner" style="--c:${imp.color}">${esc(imp.name)} was the imposter for ${esc(r.subjectName)}!</div>`;
+  const el = opts[imp.index];
+  if (el) {
+    el.classList.add("imposter");
+    el.insertAdjacentHTML("beforeend", `<div class="imp-tag">IMPOSTER: ${esc(imp.name)}</div>`);
+  }
 }

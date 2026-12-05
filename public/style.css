@@ -260,6 +260,15 @@ textarea.text-input { min-height: 120px; resize: vertical; }
 @media (max-width: 900px) { .final-layout { grid-template-columns: 1fr; } }
 @media (max-width: 600px) { .kw-cards { grid-template-columns: 1fr; } .kw-line { font-size: .95rem; } }
 
+/* Imposters */
+.imp-card { box-shadow: inset 0 0 0 3px var(--c), 0 10px 30px #0005; }
+.imp-fake { background: var(--bg2); border-radius: 12px; padding: 10px 14px; font-weight: 600; margin: 4px 0 10px; }
+.warn { color: var(--bad); font-weight: 600; margin: 0 0 10px; }
+.imp-banner { display: inline-block; margin-top: .5em; padding: .3em .9em; border-radius: 99px; background: var(--c); color: #1b1230; font-weight: 700; font-size: 1.05em; animation: pop .35s ease-out both; }
+#impBanner { text-align: center; }
+.option.imposter { box-shadow: inset 0 0 0 4px var(--bad); opacity: 1 !important; }
+.imp-tag { position: absolute; top: -.7em; left: 1em; background: var(--bad); color: #fff; font-size: .6em; font-weight: 700; padding: .2em .7em; border-radius: 99px; }
+
 /* Voter chips stay visible on the green "real one" card (a green player would vanish otherwise). */
 .option.correct .chip { box-shadow: 0 0 0 2px #0b2a1d; }
 

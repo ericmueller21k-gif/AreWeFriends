@@ -11,6 +11,7 @@ A party game for the TV: how well do you really know each other?
 6. Every phone gets everyone else's questions in a shuffled order. Pick which answer is real, go back and change picks, then lock in. No changes after you lock in.
 7. The TV runs a countdown and shows each player's progress. The round ends early if everyone locks in.
 8. A 10-second "Look up at the TV!" countdown, then the TV reveals each player one at a time: question, answers, the real one highlighted, then who voted for what. +1 for each correct guess.
+10. **Imposters (optional, 3+ players):** every player is secretly the imposter for someone else exactly once per game, spread across rounds 2 onward. The imposter sees their target's question once it locks (questions can only be shuffled in the first 30 seconds), sees the real answer when it's submitted, and writes a fake as that person. It quietly replaces one of the target's fakes. The imposter sits out guessing on that question and gets +1 for every vote their fake steals. At the reveal, the TV names the imposter before showing the real answer.
 9. **Explain yourself:** with 4+ players, if everyone gets it right except one person, the TV calls that person out for 10 seconds with their pick.
 
 The player-facing screens never mention AI.
@@ -20,7 +21,8 @@ The player-facing screens never mention AI.
 | Setting | Default | Notes |
 |---|---|---|
 | Guess time | 30s per question | Each player gets 30s × (players − 1). 3 players = 60s, 8 players = 210s |
-| Answer time | 90s | Time to answer your own question |
+| Answer time | 90s | Time to answer your own question (60s minimum) |
+| Imposters | Off | See step 10. Needs 3+ players |
 | Swap time | 30s | The "last check" step after answering. Ends early when everyone taps Done; Off skips it |
 | Rounds | 1 | Up to 5, with new questions each round |
 | Vibe | Mixed | Mixed, Silly, Deep, Throwback, Spicy (cheeky but family-safe) |

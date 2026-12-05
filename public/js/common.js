@@ -169,3 +169,9 @@ export function knowsGridHtml(k) {
     .join("");
   return `<table class="kw-grid"><thead><tr><th class="corner">guessed about →</th>${head}</tr></thead><tbody>${rows}</tbody></table>`;
 }
+
+/** Reveal timeline shared by the TV and phones: answers in, imposter (if any), then the real one. */
+export function revealTimes(r) {
+  const base = 300 + r.options.length * 450;
+  return { tImp: r.imposter ? base + 700 : null, tReveal: base + 1600 + (r.imposter ? 2800 : 0) };
+}
