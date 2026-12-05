@@ -1,4 +1,4 @@
-import { $, esc, connect, secondsLeft, toast, VIBE_LABELS } from "/js/common.js";
+import { $, esc, connect, secondsLeft, toast, VIBE_LABELS, knowsHighlightsHtml, knowsListHtml, knowsLineHtml } from "/js/common.js";
 
 const code = (new URLSearchParams(location.search).get("code") || "").toUpperCase();
 if (!/^[A-Z]{4}$/.test(code)) location.href = "/";
@@ -515,6 +515,7 @@ function scores() {
     `scores:${S.round}:${isVip()}`,
     `<div class="big-msg"><div><span class="emoji">${rank === 1 ? "👑" : "🏁"}</span>
       You're <b>#${rank}</b> with ${me?.score ?? 0} point${me?.score === 1 ? "" : "s"}${me?.roundPoints ? ` (+${me.roundPoints} this round)` : ""}.
+      ${S.knows ? `<div class="kw-line" style="font-size:1rem;margin-top:12px">${knowsLineHtml(S.knows.people.find((p) => p.id === S.me) ?? {}, true)}</div>` : ""}
       ${isVip() ? `<br><br><button class="btn pink" id="nextBtn">${S.isFinalRound ? "Back to lobby" : "Next round ▶"}</button>` : `<br><span class="muted" style="font-size:1rem">Check the TV for the leaderboard.</span>`}
     </div></div>`,
   ) && $("#nextBtn") && ($("#nextBtn").onclick = () => send({ t: "next" }));
@@ -645,6 +646,7 @@ function scoresOnPhone() {
          )
          .join("")}
      </div>
+     ${final && S.knows ? `<h3 class="kw-h" style="margin-top:22px">Who knows who</h3>${knowsHighlightsHtml(S.knows)}${knowsListHtml(S.knows)}` : ""}
      ${isVip() ? `<button class="btn pink" id="nextBtn" style="width:100%;margin-top:18px">${final ? "Back to lobby" : "Next round ▶"}</button>` : '<p class="muted center">Waiting for the VIP to continue.</p>'}`,
   ) && $("#nextBtn") && ($("#nextBtn").onclick = () => send({ t: "next" }));
 }

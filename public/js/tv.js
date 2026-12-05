@@ -1,4 +1,4 @@
-import { $, esc, initial, connect, secondsLeft, now, toast, VIBE_LABELS } from "/js/common.js";
+import { $, esc, initial, connect, secondsLeft, now, toast, VIBE_LABELS, knowsHighlightsHtml, knowsListHtml, knowsGridHtml } from "/js/common.js";
 
 const main = $("#main");
 const roomtag = $("#roomtag");
@@ -397,9 +397,11 @@ function skScores() {
   const final = S.isFinalRound;
   const top = players[0]?.score ?? 0;
   const winners = players.filter((p) => p.score === top);
+  const knows = final && S.knows;
   main.innerHTML = `
     <h2>${final ? "Final scores" : `After round ${S.round} of ${S.rounds}`}</h2>
     ${final && top > 0 ? `<div class="winner">👑 ${winners.map((w) => esc(w.name)).join(" & ")} ${winners.length > 1 ? "know everyone best" : "knows everyone best"}!</div>` : ""}
+    <div class="${knows ? "final-layout" : ""}">
     <div class="scoreboard">
       ${players
         .map(
@@ -410,6 +412,12 @@ function skScores() {
           </div>`,
         )
         .join("")}
+    </div>
+    ${
+      knows
+        ? `<div class="kw"><h3 class="kw-h">Who knows who</h3>${knowsHighlightsHtml(knows)}${knowsListHtml(knows)}${knowsGridHtml(knows)}</div>`
+        : ""
+    }
     </div>
     <div class="actions"><button class="btn pink" id="nextBtn">${final ? "Back to lobby" : "Next round ▶"}</button></div>`;
   $("#nextBtn").onclick = () => send({ t: "next" });

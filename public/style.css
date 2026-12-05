@@ -239,6 +239,27 @@ textarea.text-input { min-height: 120px; resize: vertical; }
   .tv { height: auto; min-height: 100vh; overflow: auto; }
 }
 
+/* End-of-game "who knows who" */
+.final-layout { display: grid; grid-template-columns: 1fr 1.15fr; gap: 3vw; align-items: start; }
+.final-layout .scoreboard { margin: 0; }
+.kw-h { margin: 0 0 .6em; font-size: 1.3em; color: var(--accent); }
+.kw-cards { display: grid; grid-template-columns: 1fr 1fr; gap: .7em; margin-bottom: .8em; }
+.kw-card { background: var(--panel); border-radius: var(--radius); padding: .7em .9em; border-left: .35em solid var(--c); }
+.kw-title { color: var(--muted); font-size: .8em; }
+.kw-name { font-weight: 700; font-size: 1.3em; color: var(--c); }
+.kw-note { font-size: .8em; }
+.kw-list { display: flex; flex-direction: column; gap: .35em; margin-bottom: .9em; }
+.kw-line { font-size: .9em; line-height: 1.35; }
+.kw-grid { border-collapse: separate; border-spacing: 3px; font-size: .75em; }
+.kw-grid th { font-weight: 700; padding: .2em .5em; text-align: center; }
+.kw-grid th.corner { color: var(--muted); font-weight: 400; font-size: .85em; }
+.kw-grid tbody th { text-align: right; }
+.kw-grid td { text-align: center; padding: .35em .5em; border-radius: 8px; background: rgba(61, 220, 151, calc(.12 + var(--a, 0) * .7)); min-width: 3em; }
+.kw-grid td.self { background: transparent; }
+.p-scores + .kw-h, .kw-h { font-family: inherit; }
+@media (max-width: 900px) { .final-layout { grid-template-columns: 1fr; } }
+@media (max-width: 600px) { .kw-cards { grid-template-columns: 1fr; } .kw-line { font-size: .95rem; } }
+
 /* Voter chips stay visible on the green "real one" card (a green player would vanish otherwise). */
 .option.correct .chip { box-shadow: 0 0 0 2px #0b2a1d; }
 

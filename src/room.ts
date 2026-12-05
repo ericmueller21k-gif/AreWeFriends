@@ -102,6 +102,8 @@ interface State {
   gen: number;
   /** playerId -> question text -> 1 (👍) or -1 (👎). Kept for the whole room so votes aren't double-counted. */
   ratings: Record<string, Record<string, 1 | -1>>;
+  /** Whole-game "who knows who": guesserId -> subjectId -> picks made / picks right. */
+  pairs?: Record<string, Record<string, { right: number; total: number }>>;
 }
 
 type Attachment = { role: "tv" } | { role: "player"; pid: string } | { role: "none" };
@@ -183,6 +185,7 @@ export class Room extends DurableObject<Env> {
         aiSource: null,
         gen: 0,
         ratings: {},
+        pairs: {},
       };
       await this.save();
       return Response.json({ code });
@@ -368,6 +371,7 @@ export class Room extends DurableObject<Env> {
         }
         s.round = 0;
         s.history = {};
+        s.pairs = {};
         await this.startRound();
         return;
       }
@@ -764,6 +768,18 @@ export class Room extends DurableObject<Env> {
     // Lock everyone in; unsubmitted picks still count.
     for (const p of s.players) s.submitted[p.id] = true;
     s.revealOrder = shuffle(Object.values(s.items).filter((it) => it.options).map((it) => it.subjectId));
+    // Picks are final now: add them to the whole-game "who knows who" tally.
+    s.pairs ??= {};
+    for (const subj of s.revealOrder) {
+      const item = s.items[subj];
+      for (const p of s.players) {
+        const pick = s.picks[p.id]?.[subj];
+        if (p.id === subj || pick === undefined) continue;
+        const cell = ((s.pairs[p.id] ??= {})[subj] ??= { right: 0, total: 0 });
+        cell.total += 1;
+        if (pick === item.correct) cell.right += 1;
+      }
+    }
     s.revealIndex = 0;
     // Short "look up at the TV" countdown first, then the results start.
     s.phase = "lookup";
@@ -965,6 +981,65 @@ export class Room extends DurableObject<Env> {
       players: this.publicPlayers(),
       reveal: this.revealView(),
       isFinalRound: s.round >= s.settings.rounds,
+      knows: s.phase === "scores" && s.round >= s.settings.rounds ? this.knowsSummary() : null,
+    };
+  }
+
+  /**
+   * End-of-game "who knows who" (3+ players): each player's best- and least-known person,
+   * plus who was easiest and hardest to read, and the full grid for the TV.
+   */
+  private knowsSummary() {
+    const s = this.s!;
+    if (s.players.length < 3 || !s.pairs) return null;
+    const pub = (p: Player) => ({ id: p.id, name: p.name, color: p.color });
+    const rate = (c: { right: number; total: number }) => c.right / c.total;
+    const people = s.players.map((g) => {
+      const cells = s.players
+        .filter((x) => x.id !== g.id && (s.pairs![g.id]?.[x.id]?.total ?? 0) > 0)
+        .map((x) => ({ ...pub(x), ...s.pairs![g.id][x.id] }));
+      if (!cells.length) return { ...pub(g), best: null, worst: null, even: null };
+      // Everyone tied for the top (and bottom) hit rate is listed together.
+      const hi = Math.max(...cells.map(rate));
+      const lo = Math.min(...cells.map(rate));
+      const best = cells.filter((c) => rate(c) === hi);
+      const worst = cells.filter((c) => rate(c) === lo);
+      if (hi === lo) {
+        const right = cells.reduce((n, c) => n + c.right, 0);
+        const total = cells.reduce((n, c) => n + c.total, 0);
+        return { ...pub(g), best: null, worst: null, even: { right, total } };
+      }
+      return { ...pub(g), best, worst, even: null };
+    });
+    // How readable each person was: how often everyone else guessed them right.
+    const readable = s.players
+      .map((subj) => {
+        let right = 0;
+        let total = 0;
+        for (const g of s.players) {
+          const c = s.pairs![g.id]?.[subj.id];
+          if (c && g.id !== subj.id) {
+            right += c.right;
+            total += c.total;
+          }
+        }
+        return { ...pub(subj), right, total };
+      })
+      .filter((x) => x.total > 0);
+    const byRead = [...readable].sort((a, b) => rate(b) - rate(a) || b.total - a.total);
+    // Only call someone easiest/hardest to read if they actually stand out.
+    const spread = byRead.length > 1 && rate(byRead[0]) > rate(byRead[byRead.length - 1]);
+    const easiest = spread ? byRead[0] : null;
+    const hardest = spread ? byRead[byRead.length - 1] : null;
+    const grid = s.players.map((g) => ({
+      ...pub(g),
+      cells: s.players.map((x) => (x.id === g.id ? null : (s.pairs![g.id]?.[x.id] ?? null))),
+    }));
+    return {
+      people,
+      easiest,
+      hardest,
+      grid,
     };
   }
 

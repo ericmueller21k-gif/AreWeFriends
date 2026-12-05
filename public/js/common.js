@@ -113,3 +113,59 @@ export function connect(code, { onOpen, onMessage, onFatal }) {
 }
 
 export const VIBE_LABELS = { mixed: "Mixed", silly: "Silly", deep: "Deep", throwback: "Throwback", spicy: "Spicy" };
+
+// ---------- End-of-game "who knows who" (shared by TV and phones) ----------
+
+const pct = (c) => Math.round((c.right / c.total) * 100);
+const nameTag = (p) => `<b style="color:${p.color}">${esc(p.name)}</b>`;
+
+/** Easiest / hardest to read. */
+export function knowsHighlightsHtml(k) {
+  if (!k) return "";
+  const card = (title, p, note) =>
+    `<div class="kw-card" style="--c:${p.color}"><div class="kw-title">${title}</div><div class="kw-name">${esc(p.name)}</div><div class="kw-note">${note}</div></div>`;
+  return `<div class="kw-cards">
+    ${k.easiest ? card("Easiest to read", k.easiest, `guessed right ${pct(k.easiest)}% of the time (${k.easiest.right}/${k.easiest.total})`) : ""}
+    ${k.hardest ? card("Hardest to read", k.hardest, `guessed right only ${pct(k.hardest)}% of the time (${k.hardest.right}/${k.hardest.total})`) : ""}
+  </div>`;
+}
+
+/** One person's line: who they know best and least. `you` words it for their own phone. */
+export function knowsLineHtml(p, you = false) {
+  const who = you ? "You know" : `${nameTag(p)} knows`;
+  const names = (list) => list.map((x) => `${nameTag(x)} (${x.right}/${x.total})`).join(" and ");
+  if (p.best?.length && p.worst?.length) return `${who} ${names(p.best)} best, and ${names(p.worst)} least`;
+  if (p.even) return `${who} everyone about the same (${p.even.right}/${p.even.total} right)`;
+  return "";
+}
+
+/** Each person's best/least, as a list. */
+export function knowsListHtml(k) {
+  if (!k) return "";
+  return `<div class="kw-list">${k.people
+    .map((p) => knowsLineHtml(p))
+    .filter(Boolean)
+    .map((l) => `<div class="kw-line">${l}</div>`)
+    .join("")}</div>`;
+}
+
+/** Full grid for the TV: rows guess, columns are who they guessed about. */
+export function knowsGridHtml(k) {
+  if (!k) return "";
+  const head = k.grid.map((p) => `<th style="color:${p.color}">${esc(p.name)}</th>`).join("");
+  const rows = k.grid
+    .map(
+      (g) =>
+        `<tr><th style="color:${g.color}">${esc(g.name)}</th>${g.cells
+          .map((c) =>
+            c === null
+              ? '<td class="self"></td>'
+              : c.total
+                ? `<td style="--a:${(c.right / c.total).toFixed(2)}">${c.right}/${c.total}</td>`
+                : "<td>–</td>",
+          )
+          .join("")}</tr>`,
+    )
+    .join("");
+  return `<table class="kw-grid"><thead><tr><th class="corner">guessed about →</th>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+}
