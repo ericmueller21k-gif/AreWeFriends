@@ -3,6 +3,7 @@
 A party game for the TV: how well do you really know each other?
 
 1. Open the site on a TV or laptop and press **Host**. A 4-letter room code and QR code appear.
+   **No TV?** Press **Play on phones only** instead: you get the room code, an Invite button and a QR code on your phone, and every phone shows the countdown, reveals, call-outs and scores. The VIP can switch modes in the lobby (Screen: TV + phones / Phones only).
 2. Up to 8 players join from their phones (scan the QR code, or go to the site and enter the code).
 3. Each player privately answers a question about **themselves** ("In one sentence, describe a time you grew up a little"). Don't like it? Each player can **shuffle** up to 5 times per round; a shuffled-away question can't come back.
 4. The AI (Claude Haiku) writes 3 fake answers per player, copying how that person writes: length, capitalization, slang, punctuation.

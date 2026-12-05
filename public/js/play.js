@@ -1,4 +1,4 @@
-import { $, esc, connect, secondsLeft, toast, VIBE_LABELS } from "/js/common.js";
+import { $, esc, connect, secondsLeft, toast, VIBE_LABELS, knowsHighlightsHtml, knowsListHtml, knowsLineHtml } from "/js/common.js";
 
 const code = (new URLSearchParams(location.search).get("code") || "").toUpperCase();
 if (!/^[A-Z]{4}$/.test(code)) location.href = "/";
@@ -123,6 +123,15 @@ function updateClock() {
 setInterval(updateClock, 250);
 
 const isVip = () => S.vipId === S.me;
+/** Phones-only rooms: every phone also shows what the TV normally would. */
+const phonesMode = () => S?.settings?.mode === "phones";
+
+/** In phones-only rooms, show who we're still waiting on (the TV normally shows this). */
+function waitingOn() {
+  if (!phonesMode()) return "";
+  const left = S.players.filter((p) => p.connected && p.done === false).map((p) => esc(p.name));
+  return left.length ? `<div class="muted" style="font-size:.95rem;margin-top:12px">Waiting on: ${left.join(", ")}</div>` : "";
+}
 const buzz = () => navigator.vibrate?.(60);
 
 // ---------- Render ----------
@@ -149,11 +158,24 @@ function lobby() {
   cur = 0;
   localPicks = {};
   const key = `lobby:${isVip()}:${JSON.stringify(S.settings)}:${S.players.map((p) => p.id + p.connected).join()}`;
+  const inviteUrl = `${location.origin}/${S.code}`;
   const st = S.settings;
   const opt = (vals, c, label = (v) => v) => vals.map((v) => `<option value="${v}" ${String(v) === String(c) ? "selected" : ""}>${label(v)}</option>`).join("");
   const changed = setScreen(
     key,
-    `<div class="big-msg" style="flex:0;padding-top:30px"><div><span class="emoji">🎉</span>You're in!<br><span class="muted" style="font-size:1rem">Look at the TV. The game starts when everyone's here.</span></div></div>
+    `${
+      phonesMode()
+        ? `<div class="invite">
+         <div class="muted" style="font-size:.9rem">Room code</div>
+         <div class="invite-code">${S.code}</div>
+         <button class="btn" id="inviteBtn" style="width:100%">Invite friends</button>
+         <div class="invite-link">${esc(inviteUrl.replace(/^https?:\/\//, ""))}</div>
+         <div class="qr" id="qr"></div>
+         <div class="muted" style="font-size:.85rem;margin-top:6px">Friends in the room can scan this</div>
+       </div>
+       <p class="muted center" style="margin:14px 0 4px">You're in! The game starts when everyone's here.</p>`
+        : `<div class="big-msg" style="flex:0;padding-top:30px"><div><span class="emoji">🎉</span>You're in!<br><span class="muted" style="font-size:1rem">Look at the TV. The game starts when everyone's here.</span></div></div>`
+    }
      <div class="player-list">${S.players.map((p) => `<span class="chip" style="--c:${p.color}">${esc(p.name)}</span>`).join("")}</div>
      ${
        isVip()
@@ -163,6 +185,7 @@ function lobby() {
         <label>Rounds <select data-k="rounds">${opt([1, 2, 3, 4, 5], st.rounds)}</select></label>
         <label>Answer time <select data-k="writeSeconds">${opt([45, 60, 90, 120, 180], st.writeSeconds, (v) => `${v}s`)}</select></label>
         <label>Guess time <select data-k="secondsPerQuestion">${opt([15, 20, 30, 45, 60], st.secondsPerQuestion, (v) => `${v}s / question`)}</select></label>
+        <label>Screen <select data-k="mode">${opt(["tv", "phones"], st.mode ?? "tv", (v) => (v === "tv" ? "TV + phones" : "Phones only"))}</select></label>
         <label>Swap time <select data-k="swapSeconds">${opt([0, 15, 30, 45, 60], st.swapSeconds ?? 30, (v) => (v ? `${v}s` : "Off"))}</select></label>
         <button class="btn pink" id="startBtn" style="width:100%;margin-top:6px" ${S.players.length < S.minPlayers ? "disabled" : ""}>Start game (${S.players.length} players)</button>
       </div>`
@@ -174,10 +197,27 @@ function lobby() {
   screen.querySelectorAll("select").forEach((sel) => {
     sel.onchange = () => {
       const k = sel.dataset.k;
-      send({ t: "settings", settings: { [k]: k === "vibe" ? sel.value : Number(sel.value) } });
+      send({ t: "settings", settings: { [k]: k === "vibe" || k === "mode" ? sel.value : Number(sel.value) } });
     };
   });
   $("#startBtn") && ($("#startBtn").onclick = () => send({ t: "start" }));
+  const inviteBtn = $("#inviteBtn");
+  if (inviteBtn) {
+    inviteBtn.onclick = async () => {
+      try {
+        if (navigator.share) await navigator.share({ title: "Are We Friends?", text: "Join my game", url: inviteUrl });
+        else {
+          await navigator.clipboard.writeText(inviteUrl);
+          toast("Invite link copied");
+        }
+      } catch {}
+    };
+    try {
+      new QRCode($("#qr"), { text: inviteUrl, width: 160, height: 160, correctLevel: QRCode.CorrectLevel.M });
+    } catch {
+      $("#qr")?.remove();
+    }
+  }
   $("#leaveBtn").onclick = () => {
     send({ t: "leave" });
     save(null);
@@ -220,13 +260,13 @@ function writing() {
   }
   if (w.answer && !editing) {
     setScreen(
-      `writing:done:${w.question}:${w.answer}`,
+      `writing:done:${w.question}:${w.answer}:${waitingOn()}`,
       `<div class="qcard"><div class="question">${esc(w.question)}</div>
          <div class="muted" style="font-size:.9rem">Your answer</div>
          <div style="font-size:1.2rem;font-weight:600;margin:4px 0 ${w.joke ? 6 : 16}px">${esc(w.answer)}</div>
          ${w.joke ? '<div class="muted" style="font-size:.85rem;margin-bottom:14px">Marked as a joke</div>' : ""}
          <div class="tools"><button class="btn ghost small" id="editBtn">Edit</button>${rateRow("Rate this question")}</div></div>
-       <div class="big-msg"><div><span class="emoji">✅</span>Got it! Waiting for everyone else…</div></div>`,
+       <div class="big-msg"><div><span class="emoji">✅</span>Got it! Waiting for everyone else…${waitingOn()}</div></div>`,
     ) && ($("#editBtn").onclick = () => {
       editing = true;
       draft = w.answer;
@@ -298,7 +338,7 @@ function swapping() {
     return;
   }
   if (w.done) {
-    setScreen("swapping:done", `<div class="big-msg"><div><span class="emoji">✅</span>Locked in!<br><span class="muted" style="font-size:1rem">Waiting for everyone…</span></div></div>`);
+    setScreen(`swapping:done:${waitingOn()}`, `<div class="big-msg"><div><span class="emoji">✅</span>Locked in!<br><span class="muted" style="font-size:1rem">Waiting for everyone…</span>${waitingOn()}</div></div>`);
     return;
   }
   const changed = setScreen(
@@ -333,7 +373,7 @@ function guessing() {
   const g = S.guessing;
   if (!g) return;
   if (g.submitted) {
-    setScreen("guessing:submitted", `<div class="big-msg"><div><span class="emoji">🔒</span>Locked in!<br><span class="muted" style="font-size:1rem">Waiting for the others…</span></div></div>`);
+    setScreen(`guessing:submitted:${waitingOn()}`, `<div class="big-msg"><div><span class="emoji">🔒</span>Locked in!<br><span class="muted" style="font-size:1rem">Waiting for the others…</span>${waitingOn()}</div></div>`);
     return;
   }
   const cards = g.cards;
@@ -405,6 +445,14 @@ function go(i) {
 }
 
 function lookup() {
+  if (phonesMode()) {
+    setScreen(
+      `lookup:${S.round}:phones:${isVip()}`,
+      `<div class="big-msg"><div><b style="font-size:1.6rem">Results coming up</b><br><span class="muted" style="font-size:1rem">Everyone's locked in. The answers are about to be revealed.</span>
+        ${isVip() ? '<br><br><button class="btn ghost small" id="startNow">Start now</button>' : ""}</div></div>`,
+    ) && $("#startNow") && ($("#startNow").onclick = () => send({ t: "next" }));
+    return;
+  }
   setScreen(
     `lookup:${S.round}`,
     `<div class="big-msg"><div><span class="emoji">👀</span><b style="font-size:1.6rem">Look up at the TV!</b><br><span class="muted" style="font-size:1rem">Results are about to start.</span></div></div>`,
@@ -412,6 +460,7 @@ function lookup() {
 }
 
 function reveal() {
+  if (phonesMode()) return revealOnPhone();
   const r = S.reveal;
   if (!r) return;
   localPicks = {};
@@ -458,6 +507,7 @@ function reveal() {
 }
 
 function scores() {
+  if (phonesMode()) return scoresOnPhone();
   const sorted = [...S.players].sort((a, b) => b.score - a.score);
   const rank = sorted.findIndex((p) => p.id === S.me) + 1;
   const me = sorted[rank - 1];
@@ -465,7 +515,138 @@ function scores() {
     `scores:${S.round}:${isVip()}`,
     `<div class="big-msg"><div><span class="emoji">${rank === 1 ? "👑" : "🏁"}</span>
       You're <b>#${rank}</b> with ${me?.score ?? 0} point${me?.score === 1 ? "" : "s"}${me?.roundPoints ? ` (+${me.roundPoints} this round)` : ""}.
+      ${S.knows ? `<div class="kw-line" style="font-size:1rem;margin-top:12px">${knowsLineHtml(S.knows.people.find((p) => p.id === S.me) ?? {}, true)}</div>` : ""}
       ${isVip() ? `<br><br><button class="btn pink" id="nextBtn">${S.isFinalRound ? "Back to lobby" : "Next round ▶"}</button>` : `<br><span class="muted" style="font-size:1rem">Check the TV for the leaderboard.</span>`}
     </div></div>`,
+  ) && $("#nextBtn") && ($("#nextBtn").onclick = () => send({ t: "next" }));
+}
+
+// ---------- Phones-only rooms: what the TV would normally show ----------
+
+/** Your own result line for the current reveal (shared by both modes' wording). */
+function myResultHtml(r) {
+  if (r.subjectId === S.me) return `${r.correctCount} of ${r.guessers} picked your real answer.`;
+  if (S.myPick === null || S.myPick === undefined) return "You didn't guess this one.";
+  if (S.myPick === r.correct) return `You know ${esc(r.subjectName)}! +1`;
+  if (r.spotlight?.id === S.me) return `You're the only one who missed it! <b>${esc(r.spotlight.line)}</b>`;
+  return "Fooled!";
+}
+
+function revealOnPhone() {
+  const r = S.reveal;
+  if (!r) return;
+  localPicks = {};
+  cur = 0;
+  const key = `reveal:${S.round}:${r.index}:phones`;
+  const aboutMe = r.subjectId === S.me;
+  const changed = setScreen(
+    key,
+    `<div class="p-reveal" style="--c:${r.subjectColor}">
+       <div class="muted center" style="font-size:.85rem;margin-bottom:8px">${r.index + 1} of ${r.total}</div>
+       <div class="qcard">
+         <div class="about">About ${aboutMe ? "you" : esc(r.subjectName)}</div>
+         <div class="question">${esc(r.question)}</div>
+         ${rateRow("Good question?")}
+       </div>
+       <div class="options p-options">
+         ${r.options.map((o, i) => `<div class="option" data-i="${i}"><div>${esc(o.text)}</div><div class="voters"></div></div>`).join("")}
+       </div>
+       <div class="reveal-verdict" id="verdict"></div>
+       <div class="center" id="result" style="margin-top:4px"></div>
+       <button class="btn pink hidden" id="vipNext" style="width:100%;margin-top:14px">Next ▶</button>
+     </div>`,
+  );
+  const vipNext = $("#vipNext");
+  if (vipNext) {
+    vipNext.classList.toggle("hidden", !isVip());
+    vipNext.onclick = () => send({ t: "next" });
+  }
+  syncRating(S.myRating ?? 0);
+  if (!changed || revealShownKey === key) return;
+  revealShownKey = key;
+  document.querySelector(".spotlight")?.remove();
+
+  // Same timing as the TV: answers appear one by one, then the real one, then who voted for what.
+  const live = () => renderKey === key;
+  const at = (ms, fn) => setTimeout(() => live() && fn(), ms);
+  const opts = [...screen.querySelectorAll(".p-options .option")];
+  opts.forEach((el, i) => at(300 + i * 450, () => el.classList.add("in")));
+  const tReveal = 300 + opts.length * 450 + 1600;
+  at(tReveal, () =>
+    opts.forEach((el, i) => {
+      if (i === r.correct) {
+        el.classList.add("correct");
+        el.insertAdjacentHTML("beforeend", '<div class="real">THE REAL ONE</div>');
+      } else el.classList.add("dim");
+    }),
+  );
+  at(tReveal + 900, () => {
+    opts.forEach((el, i) => {
+      el.classList.remove("dim");
+      if (i !== r.correct) el.style.opacity = ".6";
+      el.querySelector(".voters").innerHTML = r.options[i].voters
+        .map((v, j) => `<span class="chip" style="--c:${v.color};animation-delay:${j * 120}ms">${esc(v.name)}</span>`)
+        .join("");
+    });
+    const c = r.correctCount;
+    $("#verdict").textContent =
+      r.guessers === 0
+        ? ""
+        : c === r.guessers
+          ? `Everyone knows ${r.subjectName}!`
+          : c === 0
+            ? `Nobody knows ${r.subjectName}?!`
+            : `${c} of ${r.guessers} know the real ${r.subjectName}.`;
+    $("#result").innerHTML = myResultHtml(r);
+    if (S.myPick === r.correct && !aboutMe) buzz();
+  });
+  if (r.spotlight) at(tReveal + 3200, () => showSpotlightOnPhone(r));
+}
+
+/** "Explain yourself" call-out, on every phone. */
+function showSpotlightOnPhone(r) {
+  const sp = r.spotlight;
+  document.querySelector(".spotlight")?.remove();
+  const el = document.createElement("div");
+  el.className = "spotlight";
+  el.style.setProperty("--c", sp.color);
+  el.innerHTML = `
+    <div class="sp-card">
+      <div class="sp-name">${esc(sp.name)}</div>
+      <div class="sp-line">${esc(sp.line)}</div>
+      <div class="sp-q">${esc(r.question)} <span class="muted">(about ${esc(r.subjectName)})</span></div>
+      <div class="sp-row"><div class="sp-label">Picked</div><div class="sp-ans bad">${esc(sp.pick)}</div></div>
+      <div class="sp-row"><div class="sp-label">Everyone else knew</div><div class="sp-ans good">${esc(r.options[r.correct].text)}</div></div>
+      <div class="sp-bar"><i style="animation-duration:${sp.ms}ms"></i></div>
+    </div>`;
+  document.body.appendChild(el);
+  if (sp.id === S.me) buzz();
+  setTimeout(() => el.remove(), sp.ms);
+}
+
+function scoresOnPhone() {
+  document.querySelector(".spotlight")?.remove();
+  const players = [...S.players].sort((a, b) => b.score - a.score);
+  const max = Math.max(1, ...players.map((p) => p.score));
+  const top = players[0]?.score ?? 0;
+  const winners = players.filter((p) => p.score === top);
+  const final = S.isFinalRound;
+  setScreen(
+    `scores:${S.round}:${isVip()}:phones`,
+    `<h2 class="center">${final ? "Final scores" : `After round ${S.round} of ${S.rounds}`}</h2>
+     ${final && top > 0 ? `<p class="center" style="font-size:1.15rem;margin-top:0">${winners.map((w) => esc(w.name)).join(" & ")} ${winners.length > 1 ? "know everyone best" : "knows everyone best"}!</p>` : ""}
+     <div class="scoreboard p-scores">
+       ${players
+         .map(
+           (p, i) => `<div class="score-row" style="--c:${p.color};animation-delay:${i * 100}ms">
+             <div class="rank">${i + 1}</div><div class="name">${esc(p.name)}${p.id === S.me ? " (you)" : ""}</div>
+             <div><div class="bar" style="width:${(p.score / max) * 100}%"></div></div>
+             <div class="pts">${p.score}${p.roundPoints ? `<span class="plus">+${p.roundPoints}</span>` : ""}</div>
+           </div>`,
+         )
+         .join("")}
+     </div>
+     ${final && S.knows ? `<h3 class="kw-h" style="margin-top:22px">Who knows who</h3>${knowsHighlightsHtml(S.knows)}${knowsListHtml(S.knows)}` : ""}
+     ${isVip() ? `<button class="btn pink" id="nextBtn" style="width:100%;margin-top:18px">${final ? "Back to lobby" : "Next round ▶"}</button>` : '<p class="muted center">Waiting for the VIP to continue.</p>'}`,
   ) && $("#nextBtn") && ($("#nextBtn").onclick = () => send({ t: "next" }));
 }

@@ -1,4 +1,4 @@
-import { $, esc, initial, connect, secondsLeft, now, toast, VIBE_LABELS } from "/js/common.js";
+import { $, esc, initial, connect, secondsLeft, now, toast, VIBE_LABELS, knowsHighlightsHtml, knowsListHtml, knowsGridHtml } from "/js/common.js";
 
 const main = $("#main");
 const roomtag = $("#roomtag");
@@ -36,7 +36,7 @@ async function boot() {
     if (!r.ok) code = "";
   }
   if (!code) {
-    const r = await fetch("/api/create", { method: "POST" });
+    const r = await fetch("/api/create", { method: "POST", body: JSON.stringify({ mode: "tv" }) });
     const data = await r.json();
     if (!r.ok) {
       main.innerHTML = `<h2>Couldn't create a room</h2><p class="sub">${esc(data.error || "Try refreshing.")}</p>`;
@@ -191,6 +191,7 @@ function settingsHTML() {
     <label>Rounds <select data-k="rounds">${opt([1, 2, 3, 4, 5], st.rounds)}</select></label>
     <label>Answer time <select data-k="writeSeconds">${opt([45, 60, 90, 120, 180], st.writeSeconds, (v) => `${v}s`)}</select></label>
     <label>Guess time <select data-k="secondsPerQuestion">${opt([15, 20, 30, 45, 60], st.secondsPerQuestion, (v) => `${v}s / question`)}</select></label>
+    <label>Screen <select data-k="mode">${opt(["tv", "phones"], st.mode ?? "tv", (v) => (v === "tv" ? "TV + phones" : "Phones only"))}</select></label>
     <label>Swap time <select data-k="swapSeconds">${opt([0, 15, 30, 45, 60], st.swapSeconds ?? 30, (v) => (v ? `${v}s` : "Off"))}</select></label>
     <label>Auto-advance reveals <select data-k="autoAdvance">${opt(["true", "false"], String(st.autoAdvance), (v) => (v === "true" ? "On" : "Off"))}</select></label>
     <span>→ ${n} players get <b>${st.secondsPerQuestion * (n - 1)}s</b> to guess</span>`;
@@ -205,7 +206,7 @@ function upLobby() {
     settings.querySelectorAll("select").forEach((sel) => {
       sel.onchange = () => {
         const k = sel.dataset.k;
-        const v = k === "vibe" ? sel.value : k === "autoAdvance" ? sel.value === "true" : Number(sel.value);
+        const v = k === "vibe" || k === "mode" ? sel.value : k === "autoAdvance" ? sel.value === "true" : Number(sel.value);
         send({ t: "settings", settings: { [k]: v } });
         sel.blur();
       };
@@ -396,9 +397,11 @@ function skScores() {
   const final = S.isFinalRound;
   const top = players[0]?.score ?? 0;
   const winners = players.filter((p) => p.score === top);
+  const knows = final && S.knows;
   main.innerHTML = `
     <h2>${final ? "Final scores" : `After round ${S.round} of ${S.rounds}`}</h2>
     ${final && top > 0 ? `<div class="winner">👑 ${winners.map((w) => esc(w.name)).join(" & ")} ${winners.length > 1 ? "know everyone best" : "knows everyone best"}!</div>` : ""}
+    <div class="${knows ? "final-layout" : ""}">
     <div class="scoreboard">
       ${players
         .map(
@@ -409,6 +412,12 @@ function skScores() {
           </div>`,
         )
         .join("")}
+    </div>
+    ${
+      knows
+        ? `<div class="kw"><h3 class="kw-h">Who knows who</h3>${knowsHighlightsHtml(knows)}${knowsListHtml(knows)}${knowsGridHtml(knows)}</div>`
+        : ""
+    }
     </div>
     <div class="actions"><button class="btn pink" id="nextBtn">${final ? "Back to lobby" : "Next round ▶"}</button></div>`;
   $("#nextBtn").onclick = () => send({ t: "next" });
