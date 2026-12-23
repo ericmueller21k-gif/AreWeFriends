@@ -30,10 +30,6 @@ const SPOTLIGHT_LINES = [
   "Everyone else got it. Thoughts?",
   "Interesting. Very interesting.",
 ];
-// Question bank: once a vibe has this many saved questions, most rounds reuse them
-// instead of calling the AI. FRESH_RATE of rounds still ask the AI so the bank keeps growing.
-const BANK_READY = 40;
-const FRESH_RATE = 0.3;
 const MAX_SHUFFLES = 5; // per player per round
 // Imposters: when on, questions can only be shuffled in the first 30s of a round, so each
 // imposter can see their target's question in time; imposters get at least 30s after answers.
@@ -652,7 +648,10 @@ export class Room extends DurableObject<Env> {
     return this.env.BANK.get(this.env.BANK.idFromName("global"));
   }
 
-  /** Bank first (when it's big enough), otherwise fresh AI questions that get saved to the bank. */
+  /**
+   * Saved questions from the bank. Only if this room has used up everything saved for its vibe
+   * does the AI write the missing ones, and those are not saved (they tend to repeat old ideas).
+   */
   private async pickQuestions(n: number): Promise<{ questions: string[]; source: "ai" | "bank" | "fallback" }> {
     const s = this.s!;
     const vibe = s.settings.vibe;
@@ -662,35 +661,23 @@ export class Room extends DurableObject<Env> {
     let source: "ai" | "bank" | "fallback" = "bank";
 
     try {
-      if ((await bank.count(vibe)) >= BANK_READY && Math.random() >= FRESH_RATE) questions = await bank.draw(vibe, n, avoid);
+      questions = await bank.draw(vibe, n, avoid);
     } catch (err) {
       console.error("bank draw failed", err);
     }
 
     if (questions.length < n) {
-      // Ask for extras: they cost almost nothing and grow the bank faster.
-      const fresh = await generateQuestions(this.env.ANTHROPIC_API_KEY, n + 6, vibe, avoid);
+      const missing = n - questions.length;
+      const fresh = await generateQuestions(this.env.ANTHROPIC_API_KEY, missing + 6, vibe, [...avoid, ...questions]);
       if (fresh) {
         source = "ai";
-        questions = pickDiverse(shuffle(fresh), n).map((q) => q.text);
-        try {
-          await bank.add(fresh, vibe);
-        } catch (err) {
-          console.error("bank add failed", err);
-        }
+        questions.push(...pickDiverse(shuffle(fresh), missing).map((q) => q.text));
       }
     }
 
     if (questions.length < n) {
-      // No AI available: whatever the bank has, then the built-in list.
-      try {
-        const extra = await bank.draw(vibe, n - questions.length, [...avoid, ...questions]);
-        questions.push(...extra);
-      } catch {}
-      if (questions.length < n) {
-        source = "fallback";
-        questions.push(...fallbackQuestions(n - questions.length, vibe, [...avoid, ...questions]));
-      }
+      source = "fallback";
+      questions.push(...fallbackQuestions(n - questions.length, vibe, [...avoid, ...questions]));
     }
 
     try {

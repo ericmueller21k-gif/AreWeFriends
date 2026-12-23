@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { CURATED_QUESTIONS, FALLBACK_QUESTIONS, TOPICS, pickDiverse, type TaggedQuestion, type Topic, type Vibe } from "./content";
+import RETIRED_QUESTIONS from "./retired-questions.json";
 import type { Env } from "./room";
 
 /**
@@ -8,11 +9,13 @@ import type { Env } from "./room";
  * question fooled people, how often it was shuffled away, and players' 👍/👎.
  * A question with more than MAX_THUMBS_DOWN thumbs-down stops being drawn.
  * A question shuffled away SHUFFLE_REMOVE_AT times without ever being answered is removed
- * (disabled, with removed_reason set). Both rules are also written to the notes table.
+ * (disabled, with removed_reason set). Questions listed in retired-questions.json are removed
+ * the same way. The rules are also written to the notes table.
  */
 const MAX_THUMBS_DOWN = 1;
 const SHUFFLE_REMOVE_AT = 3;
 const REMOVED_NEVER_ANSWERED = `Shuffled away ${SHUFFLE_REMOVE_AT} times without ever being answered`;
+const REMOVED_REPEAT = "Retired: too similar to another question";
 
 export class Bank extends DurableObject<Env> {
   private sql: SqlStorage;
@@ -51,6 +54,7 @@ export class Bank extends DurableObject<Env> {
     const notes: [string, string][] = [
       ["rule_shuffle_removal", `A question that is shuffled away ${SHUFFLE_REMOVE_AT} times without ever being answered once is removed: disabled = 1, removed_reason = "${REMOVED_NEVER_ANSWERED}". Set disabled back to 0 (and clear removed_reason) to restore it.`],
       ["rule_thumbs_down", `A question with more than ${MAX_THUMBS_DOWN} thumbs-down is no longer drawn for games. It stays in the table for review (see /api/bank/stats).`],
+      ["rule_retired_repeats", `Questions listed in src/retired-questions.json are removed on startup: disabled = 1, removed_reason = "${REMOVED_REPEAT}". To restore one, take it off that list first, then set disabled back to 0.`],
       ["answers_not_stored", "Players' answers are never stored here, only questions and their stats."],
     ];
     for (const [k, v] of notes) this.sql.exec(`INSERT OR REPLACE INTO notes (key, note) VALUES (?, ?)`, k, v);
@@ -68,6 +72,9 @@ export class Bank extends DurableObject<Env> {
     // so questions added to content.ts later land in the bank automatically.
     for (const q of FALLBACK_QUESTIONS) this.insert(q, q.vibe, "seed");
     for (const q of CURATED_QUESTIONS) this.insert(q, q.vibe, "curated");
+    for (const text of RETIRED_QUESTIONS) {
+      this.sql.exec(`UPDATE questions SET disabled = 1, removed_reason = ? WHERE text = ? AND disabled = 0`, REMOVED_REPEAT, text);
+    }
   }
 
   private insert(q: TaggedQuestion, vibe: Vibe, source: string) {
@@ -87,15 +94,6 @@ export class Bank extends DurableObject<Env> {
   /** "mixed" draws from every vibe except spicy; other vibes draw only their own. */
   private vibeFilter(vibe: Vibe): { clause: string; args: string[] } {
     return vibe === "mixed" ? { clause: `vibe != ?`, args: ["spicy"] } : { clause: `vibe = ?`, args: [vibe] };
-  }
-
-  async count(vibe: Vibe): Promise<number> {
-    const f = this.vibeFilter(vibe);
-    return this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM questions WHERE disabled = 0 AND thumbs_down <= ${MAX_THUMBS_DOWN} AND ${f.clause}`, ...f.args).one().n;
-  }
-
-  async add(questions: TaggedQuestion[], vibe: Vibe, source = "ai"): Promise<void> {
-    for (const q of questions) this.insert(q, vibe, source);
   }
 
   /**
@@ -199,7 +197,7 @@ export class Bank extends DurableObject<Env> {
     const notes = this.sql.exec(`SELECT key, note FROM notes ORDER BY key`).toArray();
     const total = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM questions`).one().n;
     const active = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM questions WHERE disabled = 0`).one().n;
-    // Questions written during games: the only ones not in the repo, listed so new sets can be checked for repeats.
+    // Questions written during past games, listed so new sets can be checked for repeats.
     const aiQuestions = this.sql.exec<{ text: string }>(`SELECT text FROM questions WHERE source = 'ai' ORDER BY id`).toArray().map((r) => r.text);
     return { total, active, notes, byVibe, byTag, bestFoolers, thumbsDown, mostShuffled, removed, aiQuestions };
   }
