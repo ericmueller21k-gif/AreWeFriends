@@ -199,6 +199,8 @@ export class Bank extends DurableObject<Env> {
     const notes = this.sql.exec(`SELECT key, note FROM notes ORDER BY key`).toArray();
     const total = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM questions`).one().n;
     const active = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM questions WHERE disabled = 0`).one().n;
-    return { total, active, notes, byVibe, byTag, bestFoolers, thumbsDown, mostShuffled, removed };
+    // Questions written during games: the only ones not in the repo, listed so new sets can be checked for repeats.
+    const aiQuestions = this.sql.exec<{ text: string }>(`SELECT text FROM questions WHERE source = 'ai' ORDER BY id`).toArray().map((r) => r.text);
+    return { total, active, notes, byVibe, byTag, bestFoolers, thumbsDown, mostShuffled, removed, aiQuestions };
   }
 }
