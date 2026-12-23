@@ -3169,5 +3169,803 @@
    "growth",
    "personality"
   ]
+ },
+ {
+  "text": "What's your favorite sound in the world?",
+  "vibe": "mixed",
+  "tags": [
+   "quirks",
+   "opinions"
+  ]
+ },
+ {
+  "text": "What's your favorite word to say out loud?",
+  "vibe": "silly",
+  "tags": [
+   "quirks",
+   "personality"
+  ]
+ },
+ {
+  "text": "What's your favorite aisle in the grocery store?",
+  "vibe": "silly",
+  "tags": [
+   "food",
+   "habits"
+  ]
+ },
+ {
+  "text": "What's your favorite thing to complain about?",
+  "vibe": "silly",
+  "tags": [
+   "opinions",
+   "quirks"
+  ]
+ },
+ {
+  "text": "What's your favorite swear word, and when does it come out?",
+  "vibe": "spicy",
+  "tags": [
+   "habits",
+   "quirks"
+  ]
+ },
+ {
+  "text": "What's your favorite item of clothing you own right now?",
+  "vibe": "mixed",
+  "tags": [
+   "quirks",
+   "habits"
+  ]
+ },
+ {
+  "text": "What's the superior form of potato?",
+  "vibe": "silly",
+  "tags": [
+   "food",
+   "opinions"
+  ]
+ },
+ {
+  "text": "What's your favorite sea creature, dinosaur, or extinct animal?",
+  "vibe": "silly",
+  "tags": [
+   "quirks",
+   "opinions"
+  ]
+ },
+ {
+  "text": "What's the most boring thing you genuinely love buying?",
+  "vibe": "silly",
+  "tags": [
+   "guilty-pleasures",
+   "habits"
+  ]
+ },
+ {
+  "text": "What's your favorite body part on yourself?",
+  "vibe": "spicy",
+  "tags": [
+   "personality",
+   "quirks"
+  ]
+ },
+ {
+  "text": "What was your favorite store at the mall?",
+  "vibe": "throwback",
+  "tags": [
+   "childhood",
+   "memories"
+  ]
+ },
+ {
+  "text": "What gross thing do you find weirdly satisfying?",
+  "vibe": "silly",
+  "tags": [
+   "guilty-pleasures",
+   "quirks"
+  ]
+ },
+ {
+  "text": "Who's your favorite fictional couple?",
+  "vibe": "mixed",
+  "tags": [
+   "pop-culture",
+   "opinions"
+  ]
+ },
+ {
+  "text": "You win a lifetime supply of anything except food or money. What is it?",
+  "vibe": "silly",
+  "tags": [
+   "hypothetical",
+   "quirks"
+  ]
+ },
+ {
+  "text": "You've been arrested and nobody knows why. What do your friends assume you did?",
+  "vibe": "silly",
+  "tags": [
+   "hypothetical",
+   "personality"
+  ]
+ },
+ {
+  "text": "You have to get a tattoo tonight. What is it, and where does it go?",
+  "vibe": "silly",
+  "tags": [
+   "hypothetical",
+   "quirks"
+  ]
+ },
+ {
+  "text": "A museum wants one object from your home. What do you hand over?",
+  "vibe": "silly",
+  "tags": [
+   "hypothetical",
+   "quirks"
+  ]
+ },
+ {
+  "text": "You accidentally started a cult. What's rule number one?",
+  "vibe": "silly",
+  "tags": [
+   "hypothetical",
+   "personality"
+  ]
+ },
+ {
+  "text": "You can un-invent one thing. What's gone?",
+  "vibe": "mixed",
+  "tags": [
+   "hypothetical",
+   "opinions"
+  ]
+ },
+ {
+  "text": "You wake up as the opposite sex for one day. What's the first thing you do?",
+  "vibe": "spicy",
+  "tags": [
+   "hypothetical",
+   "adult"
+  ]
+ },
+ {
+  "text": "You get one crime with zero consequences. What are you doing?",
+  "vibe": "spicy",
+  "tags": [
+   "hypothetical",
+   "guilty-pleasures"
+  ]
+ },
+ {
+  "text": "You're the villain in a movie. What's your origin story?",
+  "vibe": "silly",
+  "tags": [
+   "hypothetical",
+   "personality"
+  ]
+ },
+ {
+  "text": "You're dropped in the year 1400 with nothing. How do you die?",
+  "vibe": "silly",
+  "tags": [
+   "hypothetical",
+   "quirks"
+  ]
+ },
+ {
+  "text": "You go viral tomorrow. What was it for?",
+  "vibe": "silly",
+  "tags": [
+   "hypothetical",
+   "personality"
+  ]
+ },
+ {
+  "text": "You get a highway billboard for a week. What does it say?",
+  "vibe": "mixed",
+  "tags": [
+   "hypothetical",
+   "opinions"
+  ]
+ },
+ {
+  "text": "You're suddenly mayor of your town. What's your first ridiculous law?",
+  "vibe": "silly",
+  "tags": [
+   "hypothetical",
+   "opinions"
+  ]
+ },
+ {
+  "text": "You're on a reality dating show. What gets you kicked off?",
+  "vibe": "spicy",
+  "tags": [
+   "hypothetical",
+   "dating"
+  ]
+ },
+ {
+  "text": "You have to fake your own death. What's the plan?",
+  "vibe": "silly",
+  "tags": [
+   "hypothetical",
+   "quirks"
+  ]
+ },
+ {
+  "text": "There's a candle that smells exactly like your life. What are the scent notes?",
+  "vibe": "silly",
+  "tags": [
+   "hypothetical",
+   "personality"
+  ]
+ },
+ {
+  "text": "You're handcuffed to a celebrity for a week. Who are you picking?",
+  "vibe": "silly",
+  "tags": [
+   "hypothetical",
+   "pop-culture"
+  ]
+ },
+ {
+  "text": "It's your last meal on earth. What's on the plate?",
+  "vibe": "mixed",
+  "tags": [
+   "food",
+   "hypothetical"
+  ]
+ },
+ {
+  "text": "What would your stripper name be?",
+  "vibe": "silly",
+  "tags": [
+   "hypothetical",
+   "adult"
+  ]
+ },
+ {
+  "text": "What would you bury in a time capsule just to confuse people in 200 years?",
+  "vibe": "silly",
+  "tags": [
+   "hypothetical",
+   "quirks"
+  ]
+ },
+ {
+  "text": "You get to add an eighth deadly sin. What is it?",
+  "vibe": "spicy",
+  "tags": [
+   "hypothetical",
+   "opinions"
+  ]
+ },
+ {
+  "text": "The police search your home. What takes the most explaining?",
+  "vibe": "silly",
+  "tags": [
+   "hypothetical",
+   "quirks"
+  ]
+ },
+ {
+  "text": "If your body had a check engine light, what would set it off?",
+  "vibe": "silly",
+  "tags": [
+   "hypothetical",
+   "quirks"
+  ]
+ },
+ {
+  "text": "If your couch could talk, what would it tell people?",
+  "vibe": "silly",
+  "tags": [
+   "hypothetical",
+   "habits"
+  ]
+ },
+ {
+  "text": "A genie grants you one very petty wish. What is it?",
+  "vibe": "silly",
+  "tags": [
+   "hypothetical",
+   "quirks"
+  ]
+ },
+ {
+  "text": "In one sentence, what's the worst date you've ever been on?",
+  "vibe": "spicy",
+  "tags": [
+   "dating",
+   "memories"
+  ]
+ },
+ {
+  "text": "What would your dating profile say if your best friend wrote it?",
+  "vibe": "silly",
+  "tags": [
+   "dating",
+   "personality"
+  ]
+ },
+ {
+  "text": "What pet name from a partner would make you want to leave?",
+  "vibe": "spicy",
+  "tags": [
+   "dating",
+   "opinions"
+  ]
+ },
+ {
+  "text": "What's the first thing you investigate when you look up someone you like?",
+  "vibe": "spicy",
+  "tags": [
+   "dating",
+   "habits"
+  ]
+ },
+ {
+  "text": "What would be the worst possible theme for your wedding?",
+  "vibe": "silly",
+  "tags": [
+   "dating",
+   "hypothetical"
+  ]
+ },
+ {
+  "text": "You have $20 and a first date to plan. What are you doing?",
+  "vibe": "mixed",
+  "tags": [
+   "dating",
+   "hypothetical"
+  ]
+ },
+ {
+  "text": "What do you still own that belonged to an ex?",
+  "vibe": "spicy",
+  "tags": [
+   "dating",
+   "guilty-pleasures"
+  ]
+ },
+ {
+  "text": "What's the strangest thing someone has said to you in bed?",
+  "vibe": "spicy",
+  "tags": [
+   "dating",
+   "adult"
+  ]
+ },
+ {
+  "text": "What would you name your own butt?",
+  "vibe": "silly",
+  "tags": [
+   "adult",
+   "quirks"
+  ]
+ },
+ {
+  "text": "What's a totally normal date activity that you'd hate?",
+  "vibe": "spicy",
+  "tags": [
+   "dating",
+   "opinions"
+  ]
+ },
+ {
+  "text": "What's the least romantic place you've ever been romantic?",
+  "vibe": "spicy",
+  "tags": [
+   "dating",
+   "adult"
+  ]
+ },
+ {
+  "text": "Which holiday would you delete from the calendar?",
+  "vibe": "spicy",
+  "tags": [
+   "opinions",
+   "quirks"
+  ]
+ },
+ {
+  "text": "What should be illegal but isn't?",
+  "vibe": "spicy",
+  "tags": [
+   "opinions"
+  ]
+ },
+ {
+  "text": "What should be free but isn't?",
+  "vibe": "mixed",
+  "tags": [
+   "opinions"
+  ]
+ },
+ {
+  "text": "What job gets way more respect than it deserves?",
+  "vibe": "spicy",
+  "tags": [
+   "opinions",
+   "work-school"
+  ]
+ },
+ {
+  "text": "What do rich people do that makes no sense to you?",
+  "vibe": "spicy",
+  "tags": [
+   "opinions",
+   "habits"
+  ]
+ },
+ {
+  "text": "What everyday thing do most people do completely wrong?",
+  "vibe": "spicy",
+  "tags": [
+   "opinions",
+   "quirks"
+  ]
+ },
+ {
+  "text": "What's the worst-designed part of the human body?",
+  "vibe": "silly",
+  "tags": [
+   "opinions",
+   "quirks"
+  ]
+ },
+ {
+  "text": "What baby name would you talk a friend out of?",
+  "vibe": "spicy",
+  "tags": [
+   "opinions",
+   "family-friends"
+  ]
+ },
+ {
+  "text": "What piece of clothing looks good on absolutely nobody?",
+  "vibe": "spicy",
+  "tags": [
+   "opinions",
+   "quirks"
+  ]
+ },
+ {
+  "text": "What sauce or dip is wildly overhyped?",
+  "vibe": "spicy",
+  "tags": [
+   "opinions",
+   "food"
+  ]
+ },
+ {
+  "text": "What song should be banned from weddings?",
+  "vibe": "spicy",
+  "tags": [
+   "opinions",
+   "pop-culture"
+  ]
+ },
+ {
+  "text": "What does everyone say is relaxing that actually stresses you out?",
+  "vibe": "spicy",
+  "tags": [
+   "opinions",
+   "quirks"
+  ]
+ },
+ {
+  "text": "What restaurant chain will you defend to the death?",
+  "vibe": "spicy",
+  "tags": [
+   "opinions",
+   "food"
+  ]
+ },
+ {
+  "text": "What's the dumbest way you've ever hurt yourself?",
+  "vibe": "silly",
+  "tags": [
+   "memories",
+   "quirks"
+  ]
+ },
+ {
+  "text": "Who's the most famous person you've met or stood near?",
+  "vibe": "mixed",
+  "tags": [
+   "memories",
+   "pop-culture"
+  ]
+ },
+ {
+  "text": "What's the best thing you've ever found on the ground or in the trash?",
+  "vibe": "silly",
+  "tags": [
+   "memories",
+   "quirks"
+  ]
+ },
+ {
+  "text": "What did you break that belonged to someone else and never confess to?",
+  "vibe": "spicy",
+  "tags": [
+   "memories",
+   "guilty-pleasures"
+  ]
+ },
+ {
+  "text": "What's the strangest thing you've ever done for money?",
+  "vibe": "mixed",
+  "tags": [
+   "work-school",
+   "memories"
+  ]
+ },
+ {
+  "text": "What have you gotten stuck in, on, or under?",
+  "vibe": "silly",
+  "tags": [
+   "memories",
+   "quirks"
+  ]
+ },
+ {
+  "text": "What's something you've stolen, big or small?",
+  "vibe": "spicy",
+  "tags": [
+   "memories",
+   "guilty-pleasures"
+  ]
+ },
+ {
+  "text": "What's the best prank you've pulled or fallen for?",
+  "vibe": "silly",
+  "tags": [
+   "memories",
+   "family-friends"
+  ]
+ },
+ {
+  "text": "What's the creepiest thing that's ever happened to you?",
+  "vibe": "mixed",
+  "tags": [
+   "memories",
+   "quirks"
+  ]
+ },
+ {
+  "text": "What's the wildest thing you've seen happen at a party?",
+  "vibe": "spicy",
+  "tags": [
+   "memories",
+   "quirks"
+  ]
+ },
+ {
+  "text": "What did a neighbor do that you'll never get over?",
+  "vibe": "spicy",
+  "tags": [
+   "memories",
+   "family-friends"
+  ]
+ },
+ {
+  "text": "What's the most out-of-character thing you've ever done?",
+  "vibe": "silly",
+  "tags": [
+   "personality",
+   "memories"
+  ]
+ },
+ {
+  "text": "What's under your bed right now?",
+  "vibe": "silly",
+  "tags": [
+   "habits",
+   "quirks"
+  ]
+ },
+ {
+  "text": "What do you do with your hands while people sing you happy birthday?",
+  "vibe": "silly",
+  "tags": [
+   "quirks",
+   "personality"
+  ]
+ },
+ {
+  "text": "What do you actually yell when you stub your toe?",
+  "vibe": "silly",
+  "tags": [
+   "quirks",
+   "habits"
+  ]
+ },
+ {
+  "text": "What do you snoop at in someone else's bathroom?",
+  "vibe": "silly",
+  "tags": [
+   "habits",
+   "guilty-pleasures"
+  ]
+ },
+ {
+  "text": "What goes on your Thanksgiving plate first?",
+  "vibe": "silly",
+  "tags": [
+   "food",
+   "habits"
+  ]
+ },
+ {
+  "text": "What purchase made you feel officially old?",
+  "vibe": "mixed",
+  "tags": [
+   "growth",
+   "quirks"
+  ]
+ },
+ {
+  "text": "What are you way too competitive about?",
+  "vibe": "silly",
+  "tags": [
+   "quirks",
+   "personality"
+  ]
+ },
+ {
+  "text": "What word did you mispronounce for an embarrassingly long time?",
+  "vibe": "silly",
+  "tags": [
+   "quirks",
+   "memories"
+  ]
+ },
+ {
+  "text": "What law do you break on a regular basis?",
+  "vibe": "spicy",
+  "tags": [
+   "habits",
+   "guilty-pleasures"
+  ]
+ },
+ {
+  "text": "What question are you tired of being asked?",
+  "vibe": "mixed",
+  "tags": [
+   "opinions",
+   "personality"
+  ]
+ },
+ {
+  "text": "What do you do when you're stuck in an elevator with a stranger?",
+  "vibe": "silly",
+  "tags": [
+   "habits",
+   "quirks"
+  ]
+ },
+ {
+  "text": "What do you want done with your body after you die?",
+  "vibe": "deep",
+  "tags": [
+   "personality",
+   "hypothetical"
+  ]
+ },
+ {
+  "text": "What song do you want played at your funeral?",
+  "vibe": "mixed",
+  "tags": [
+   "pop-culture",
+   "hypothetical"
+  ]
+ },
+ {
+  "text": "Realistically, what will your last words be?",
+  "vibe": "silly",
+  "tags": [
+   "hypothetical",
+   "personality"
+  ]
+ },
+ {
+  "text": "Which of your current opinions would your 18-year-old self hate?",
+  "vibe": "deep",
+  "tags": [
+   "growth",
+   "opinions"
+  ]
+ },
+ {
+  "text": "What would you tell a stranger on a plane but never a friend?",
+  "vibe": "deep",
+  "tags": [
+   "personality",
+   "growth"
+  ]
+ },
+ {
+  "text": "What would you do differently if nobody could judge you for it?",
+  "vibe": "deep",
+  "tags": [
+   "growth",
+   "hypothetical"
+  ]
+ },
+ {
+  "text": "You get to ask your 80-year-old self one question. What is it?",
+  "vibe": "deep",
+  "tags": [
+   "growth",
+   "hypothetical"
+  ]
+ },
+ {
+  "text": "What closed-down store, restaurant, or hangout do you still miss?",
+  "vibe": "deep",
+  "tags": [
+   "memories",
+   "travel"
+  ]
+ },
+ {
+  "text": "What did you blow your first paycheck on?",
+  "vibe": "throwback",
+  "tags": [
+   "work-school",
+   "memories"
+  ]
+ },
+ {
+  "text": "What dish did your family make that nobody else has heard of?",
+  "vibe": "throwback",
+  "tags": [
+   "food",
+   "family-friends"
+  ]
+ },
+ {
+  "text": "What superlative should you have won in high school?",
+  "vibe": "throwback",
+  "tags": [
+   "work-school",
+   "personality"
+  ]
+ },
+ {
+  "text": "What did you try to sell as a kid to make money?",
+  "vibe": "throwback",
+  "tags": [
+   "childhood",
+   "work-school"
+  ]
+ },
+ {
+  "text": "What animal did you beg your parents for as a kid?",
+  "vibe": "throwback",
+  "tags": [
+   "childhood",
+   "quirks"
+  ]
+ },
+ {
+  "text": "What did your imaginary friend, stuffed animal, or favorite doll go by?",
+  "vibe": "throwback",
+  "tags": [
+   "childhood",
+   "quirks"
+  ]
+ },
+ {
+  "text": "What did you do when a babysitter was in charge?",
+  "vibe": "throwback",
+  "tags": [
+   "childhood",
+   "memories"
+  ]
  }
 ]
