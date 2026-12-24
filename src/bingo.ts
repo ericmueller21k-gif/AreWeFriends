@@ -1,0 +1,178 @@
+import { DurableObject } from "cloudflare:workers";
+import type { Env } from "./room";
+
+/** One shared game at /dadbingo. Everyone has the same 25 squares in their own order; a tapped square fills on every board. */
+export const BINGO_GAME = "christmas-2026"; // a new name starts a fresh game
+
+const ITEMS = [
+  "Loudness complaint",
+  "Fish tank",
+  "Lauren vs Dad",
+  "Not taking enough food",
+  "Mom late arrival",
+  "River magnolia",
+  "What time is …..?",
+  "Leo panic",
+  "Appearance comment on anyone",
+  "Almost breaks character",
+  "Cat panic!",
+  "Lateness comment",
+  "The mayor",
+  "Asks someone to sign a gift",
+  "“Ok….”",
+  "Reads something from his phone loudly",
+  "Mention of charcuterie",
+  "Hovering with drink in hand",
+  "Rude/offensive/unnecessary comment",
+  "Matty side convo",
+  "Wedding comment",
+  "Rude comment to Sue",
+  "Says “Kaitlyn” out loud",
+  "Shits on living arrangement",
+  "Money struggles",
+];
+
+const MAX_PLAYERS = 60;
+const MAX_NAME = 16;
+const MAX_COMMENT = 140;
+
+const LINES: number[][] = [];
+for (let i = 0; i < 5; i++) {
+  LINES.push([0, 1, 2, 3, 4].map((k) => i * 5 + k), [0, 1, 2, 3, 4].map((k) => k * 5 + i));
+}
+LINES.push([0, 6, 12, 18, 24], [4, 8, 12, 16, 20]);
+
+interface Player {
+  name: string;
+  board: number[]; // item indexes, one per square
+  joinedAt: number;
+}
+interface Mark {
+  by: string;
+  at: number;
+  comment: string;
+}
+interface State {
+  players: Player[];
+  marks: Record<number, Mark>;
+}
+
+const clean = (v: unknown, max: number) => (typeof v === "string" ? Array.from(v.replace(/\s+/g, " ").trim()).slice(0, max).join("") : "");
+
+function shuffledBoard(): number[] {
+  const b = ITEMS.map((_, i) => i);
+  for (let i = b.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [b[i], b[j]] = [b[j], b[i]];
+  }
+  return b;
+}
+
+export class Bingo extends DurableObject<Env> {
+  private s: State = { players: [], marks: {} };
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    ctx.blockConcurrencyWhile(async () => {
+      this.s = (await ctx.storage.get<State>("state")) ?? this.s;
+    });
+  }
+
+  async fetch(req: Request): Promise<Response> {
+    if (req.headers.get("Upgrade") !== "websocket") return new Response("Expected websocket", { status: 426 });
+    const pair = new WebSocketPair();
+    this.ctx.acceptWebSocket(pair[1]);
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
+    if (typeof raw !== "string" || raw.length > 2000) return;
+    let msg: any;
+    try {
+      msg = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (msg?.t === "ping") return ws.send(`{"t":"pong"}`);
+
+    if (msg?.t === "join") {
+      const name = clean(msg.name, MAX_NAME);
+      if (!name) return this.error(ws, "Enter your name.");
+      // The same name always gets the same board, on any phone.
+      let p = this.s.players.find((x) => x.name.toLowerCase() === name.toLowerCase());
+      if (!p) {
+        if (this.s.players.length >= MAX_PLAYERS) return this.error(ws, "The game is full.");
+        p = { name, board: shuffledBoard(), joinedAt: Date.now() };
+        this.s.players.push(p);
+        await this.save();
+      }
+      ws.serializeAttachment({ name: p.name });
+      ws.send(JSON.stringify({ t: "you", name: p.name }));
+      return this.broadcast();
+    }
+
+    const me = (ws.deserializeAttachment() as { name: string } | null)?.name;
+    const item = msg?.item;
+    if (!me || !Number.isInteger(item) || !(item in ITEMS)) return;
+
+    if (msg.t === "mark") {
+      const taken = this.s.marks[item];
+      if (taken) {
+        if (taken.by !== me) this.error(ws, `${taken.by} just got that one.`);
+        return this.sendState(ws);
+      }
+      this.s.marks[item] = { by: me, at: Date.now(), comment: clean(msg.comment, MAX_COMMENT) };
+    } else if (msg.t === "undo") {
+      // Only the person who tapped it can take it back.
+      if (this.s.marks[item]?.by !== me) return;
+      delete this.s.marks[item];
+    } else return;
+    await this.save();
+    this.broadcast();
+  }
+
+  async webSocketClose(ws: WebSocket) {
+    try {
+      ws.close();
+    } catch {}
+  }
+
+  private save() {
+    return this.ctx.storage.put("state", this.s);
+  }
+
+  private error(ws: WebSocket, message: string) {
+    ws.send(JSON.stringify({ t: "error", message }));
+  }
+
+  /** When this board first had a full line (never earlier than the player joined), or null. */
+  private bingoAt(p: Player): number | null {
+    const at = (sq: number) => this.s.marks[p.board[sq]]?.at ?? Infinity;
+    const first = Math.min(...LINES.map((l) => Math.max(...l.map(at))));
+    return first === Infinity ? null : Math.max(first, p.joinedAt);
+  }
+
+  private stateMessage(): string {
+    return JSON.stringify({
+      t: "state",
+      items: ITEMS,
+      lines: LINES,
+      marks: this.s.marks,
+      players: this.s.players.map((p) => ({ name: p.name, board: p.board, bingoAt: this.bingoAt(p) })),
+    });
+  }
+
+  private sendState(ws: WebSocket) {
+    ws.send(this.stateMessage());
+  }
+
+  private broadcast() {
+    const m = this.stateMessage();
+    for (const ws of this.ctx.getWebSockets()) {
+      if (!ws.deserializeAttachment()) continue; // hasn't entered a name yet
+      try {
+        ws.send(m);
+      } catch {}
+    }
+  }
+}

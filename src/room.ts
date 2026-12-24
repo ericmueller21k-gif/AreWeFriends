@@ -1,11 +1,13 @@
 import { DurableObject } from "cloudflare:workers";
 import { fallbackQuestions, generateDecoys, generateQuestions } from "./ai";
 import type { Bank } from "./bank";
+import type { Bingo } from "./bingo";
 import { VIBES, pickDiverse, type Vibe } from "./content";
 
 export interface Env {
   ROOM: DurableObjectNamespace<Room>;
   BANK: DurableObjectNamespace<Bank>;
+  BINGO: DurableObjectNamespace<Bingo>;
   ASSETS: Fetcher;
   ANTHROPIC_API_KEY?: string;
 }

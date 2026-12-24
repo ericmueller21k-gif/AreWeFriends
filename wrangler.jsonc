@@ -13,12 +13,14 @@
   "durable_objects": {
     "bindings": [
       { "name": "ROOM", "class_name": "Room" },
-      { "name": "BANK", "class_name": "Bank" }
+      { "name": "BANK", "class_name": "Bank" },
+      { "name": "BINGO", "class_name": "Bingo" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Room"] },
-    { "tag": "v2", "new_sqlite_classes": ["Bank"] }
+    { "tag": "v2", "new_sqlite_classes": ["Bank"] },
+    { "tag": "v3", "new_sqlite_classes": ["Bingo"] }
   ],
   "observability": { "enabled": true }
 }
