@@ -4,12 +4,14 @@ self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener("push", (e) => {
   let m = {};
   try { m = e.data.json(); } catch {}
-  e.waitUntil(self.registration.showNotification(m.title || "Christmas Bingo", { body: m.body || "", icon: "/dadbingo-192.png" }));
+  e.waitUntil(self.registration.showNotification(m.title || "Christmas Bingo", { body: m.body || "", icon: "/dadbingo-192.png", data: m.url || "/dadbingo" }));
 });
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
   e.waitUntil((async () => {
     const open = await self.clients.matchAll({ type: "window" });
-    return open.length ? open[0].focus() : self.clients.openWindow("/dadbingo");
+    const at = new URL(e.notification.data, self.location.origin).href;
+    const same = open.find((c) => c.url === at);
+    return same ? same.focus() : self.clients.openWindow(at);
   })());
 });
