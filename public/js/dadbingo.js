@@ -36,7 +36,7 @@ function connect() {
   sock.onopen = () => {
     retry = 0;
     $("#conn").classList.add("hidden");
-    if (name) sock.send(JSON.stringify({ t: "join", name }));
+    if (name) sock.send(JSON.stringify({ t: "join", name, chat: true }));
     clearInterval(pingTimer);
     pingTimer = setInterval(() => sock.readyState === WebSocket.OPEN && sock.send('{"t":"ping"}'), 25000);
   };
@@ -61,11 +61,16 @@ function onMessage(msg) {
     viewing = null;
     newGameArmed = false;
     closeSheet();
-    send({ t: "join", name });
+    send({ t: "join", name, chat: true });
     toast(msg.by === name ? "New game started." : `${msg.by} started a new game.`);
   } else if (msg.t === "you") {
     name = msg.name;
     try { localStorage.setItem(KEY, name); } catch {}
+  } else if (msg.t === "chat") {
+    if (msg.all) chat = msg.all;
+    else chat.push(msg.add);
+    drawChat(msg.add?.by === name);
+    if (msg.add && msg.add.by !== name && !chatInView()) toast(`${msg.add.by}: ${msg.add.text.length > 80 ? msg.add.text.slice(0, 80) + "…" : msg.add.text}`);
   } else if (msg.t === "error") {
     toast(msg.message);
     const b = $(".join .btn");
@@ -117,6 +122,45 @@ function celebrate(text) {
   setTimeout(() => c.remove(), 4000);
 }
 
+// ---------- Chat ----------
+
+const chatBox = $("#chat");
+const log = $("#log");
+let chat = []; // oldest first
+
+/** Redraw the messages. Stays where the reader scrolled to, unless they were at the newest one. */
+function drawChat(toEnd) {
+  const atEnd = toEnd || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  const today = dayFmt.format(Date.now());
+  log.innerHTML = chat.map((m, i) => {
+    const prev = chat[i - 1], next = chat[i + 1];
+    const gap = (a, b) => !a || !b || b.at - a.at > 15 * 60000;
+    const day = dayFmt.format(m.at);
+    const mine = m.by === name;
+    return (gap(prev, m) ? `<time>${day === today ? "" : `${day}, `}${time(m.at)}</time>` : "")
+      + (!mine && (gap(prev, m) || prev.by !== m.by) ? `<span class="from">${esc(m.by)}</span>` : "")
+      + `<div class="bubble${mine ? " me" : ""}${gap(m, next) || next.by !== m.by ? " end" : ""}">${esc(m.text)}</div>`;
+  }).join("");
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+const chatInView = () => {
+  const r = chatBox.getBoundingClientRect(); // all zero while hidden
+  return r.height > 0 && r.bottom - 60 < (window.visualViewport?.height ?? innerHeight) && r.bottom > 0;
+};
+/** Chat sits under your own board. */
+function showChat(on) {
+  if (chatBox.classList.contains("hidden") !== on) return;
+  chatBox.classList.toggle("hidden", !on);
+  if (on) drawChat(true);
+}
+$("#say").onsubmit = (e) => {
+  e.preventDefault();
+  const text = $("#text").value.trim();
+  if (text && send({ t: "chat", text })) $("#text").value = "";
+};
+// Tapping send keeps the keyboard open.
+$("#say button").addEventListener("pointerdown", (e) => e.preventDefault());
+
 // ---------- Screens ----------
 
 function renderJoin() {
@@ -127,7 +171,7 @@ function renderJoin() {
   $("form", app).onsubmit = (e) => {
     e.preventDefault();
     const n = $("#name").value.trim();
-    if (n && send({ t: "join", name: n })) { name = n; $(".join .btn").disabled = true; }
+    if (n && send({ t: "join", name: n, chat: true })) { name = n; $(".join .btn").disabled = true; }
   };
 }
 
@@ -171,12 +215,13 @@ function render() {
       below = `<p class="hint">Just looking. You can only tap squares on your own board.</p>`;
     } else {
       body = winnerHtml() + `<div class="panel"><h2>Boards</h2>${state.players.map((x) => `<button class="row person" data-view="${esc(x.name)}"><span>${esc(x.name)}${x.name === name ? " (you)" : ""}</span>${x.bingoAt ? `<span class="pill">Bingo ${time(x.bingoAt)}</span>` : `<span class="go">View</span>`}</button>`).join("")}</div>`;
-      below = `<p class="hint">Not ${esc(name)}? <button class="link" data-switch>Use a different name</button></p><button class="newgame" data-newgame>${newGameArmed ? "Tap again to clear everyone's board" : "New game"}</button>`;
+      below = `<p class="hint">Not ${esc(name)}? <button class="link" data-switch>Use a different name</button></p><button class="newgame" data-newgame>${newGameArmed ? "Tap again to clear every board and the chat" : "New game"}</button>`;
     }
   }
   const y = scrollY;
   app.innerHTML = `<div class="head"><h1>Dad Christmas Bingo</h1><div class="who">${esc(name)}</div></div>${body}
     <nav class="tabs">${[["mine", "My board"], ["list", `List (${done}/${state.items.length})`], ["boards", "Boards"]].map(([k, t]) => `<button data-tab="${k}" class="${tab === k ? "on" : ""}">${t}</button>`).join("")}</nav>${below}`;
+  showChat(tab === "mine");
   scrollTo(0, y);
 }
 
