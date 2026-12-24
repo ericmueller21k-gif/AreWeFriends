@@ -122,10 +122,8 @@ function celebrate(text) {
 function renderJoin() {
   app.innerHTML = `<div class="join">
     <h1>Dad Christmas Bingo</h1>
-    <p>Enter your name to get your board.</p>
     <form><input id="name" maxlength="16" autocomplete="given-name" placeholder="Your name" aria-label="Your name" required />
-    <button class="btn">Get my board</button></form>
-    <small>Your board is yours for good. On another phone, use the same name to get it back.</small></div>`;
+    <button class="btn">Get my board</button></form></div>`;
   $("form", app).onsubmit = (e) => {
     e.preventDefault();
     const n = $("#name").value.trim();

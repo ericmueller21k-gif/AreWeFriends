@@ -11,11 +11,9 @@ h1 { font: 800 clamp(20px, 6.4vw, 27px)/1.1 "Playfair Display", Georgia, serif; 
 
 /* Name screen */
 .join { min-height: 80dvh; display: flex; flex-direction: column; justify-content: center; padding: 0 16px; text-align: center; }
-.join h1 { font-size: 44px; margin-bottom: 10px; }
-.join p { margin: 0 0 24px; opacity: .85; }
+.join h1 { font-size: 44px; margin-bottom: 24px; }
 .join form { display: grid; gap: 12px; }
 .join input { background: #fff; color: var(--ink); border: 0; border-radius: 12px; padding: 15px; font-size: 20px; text-align: center; }
-.join small { opacity: .75; margin-top: 16px; }
 .btn { background: var(--red); color: #fff; border-radius: 12px; padding: 14px; font-weight: 700; font-size: 18px; width: 100%; }
 .btn:disabled { opacity: .6; }
 
