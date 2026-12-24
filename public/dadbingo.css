@@ -30,17 +30,16 @@ h1 { font: 800 clamp(20px, 6.4vw, 27px)/1.1 "Playfair Display", Georgia, serif; 
 .board { background: var(--red); border-radius: 14px; padding: 4px; }
 .letters, .grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
 .letters span { text-align: center; font: 800 21px/1.3 "Playfair Display", Georgia, serif; color: var(--cream); }
-.cell { position: relative; overflow: hidden; background: var(--cream); color: var(--ink); border-radius: 5px; height: clamp(88px, calc((100dvh - 200px) / 5), 118px); display: flex; align-items: center; justify-content: center; padding: 3px 2px; text-align: center; font-size: clamp(8.4px, 2.65vw, 13px); line-height: 1.15; font-weight: 600; }
+.cell { position: relative; overflow: hidden; background: var(--cream); color: var(--ink); border-radius: 5px; height: clamp(102px, calc((100dvh - 200px) / 5), 118px); display: flex; align-items: center; justify-content: center; padding: 3px 2px; text-align: center; font-size: clamp(8.4px, 2.65vw, 13px); line-height: 1.15; font-weight: 600; }
 .cell > .txt { position: relative; width: 100%; }
-/* A tapped square: the dot sits behind the text, names go underneath on plain paper. */
-.cell.marked { --tags: 27px; padding-bottom: var(--tags); }
-.cell.marked::before { content: ""; position: absolute; top: calc((100% - var(--tags)) / 2); left: 50%; width: 88%; aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%; background: rgba(226, 22, 36, .5); }
+/* A tapped square: dot and text both dead center, names along the bottom edge. */
+.cell.marked::before { content: ""; position: absolute; top: 50%; left: 50%; width: 88%; aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%; background: rgba(226, 22, 36, .5); }
 .cell.x2::before { background: rgba(210, 12, 26, .6); }
 .cell.x3::before { background: rgba(190, 2, 18, .68); }
 .cell .tags { position: absolute; left: 3px; right: 3px; bottom: 3px; }
-.cell .tag { display: flex; justify-content: center; align-items: baseline; gap: 2px; font-size: 6.5px; line-height: 8px; font-weight: 500; color: #6d6a66; }
+.cell .tag { display: flex; justify-content: center; align-items: baseline; gap: 2px; font-size: 6.5px; line-height: 8px; font-weight: 500; color: #4a4744; }
 .cell .tag b { font-size: 7.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cell.free { --tags: 0px; font: 800 clamp(13px, 4vw, 19px)/1 "Playfair Display", Georgia, serif; }
+.cell.free { font: 800 clamp(13px, 4vw, 19px)/1 "Playfair Display", Georgia, serif; }
 .cell.win { box-shadow: inset 0 0 0 3px var(--gold); }
 .hint { text-align: center; font-size: 13px; opacity: .8; margin: 9px 0 0; }
 .viewing { display: flex; justify-content: space-between; align-items: center; background: var(--green-dark); border-radius: 10px; padding: 9px 12px; margin-bottom: 8px; font-size: 14px; }
