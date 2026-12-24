@@ -18,6 +18,11 @@
 </head>
 <body>
   <div id="app"><p class="loading">Loading…</p></div>
+  <section id="chat" class="chat hidden" aria-label="Chat">
+    <div id="log" class="log" role="log"></div>
+    <form id="say"><input id="text" maxlength="300" autocomplete="off" enterkeyhint="send" placeholder="Message" aria-label="Message" />
+    <button aria-label="Send"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4M5 11l7-7 7 7" /></svg></button></form>
+  </section>
   <div id="sheet" class="sheet-wrap hidden"></div>
   <div id="toast" class="toast hidden" role="status"></div>
   <div id="conn" class="conn hidden">Reconnecting…</div>

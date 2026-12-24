@@ -36,6 +36,8 @@ const ITEMS = [
 const MAX_PLAYERS = 60;
 const MAX_NAME = 16;
 const MAX_COMMENT = 140;
+const MAX_TEXT = 300; // one chat message
+const MAX_CHAT = 300; // messages kept
 const MAX_TAPS = 3; // people who can claim the same square
 
 const LINES: number[][] = [];
@@ -53,6 +55,11 @@ interface Mark {
   by: string;
   at: number;
   comment: string;
+}
+interface ChatMessage {
+  by: string;
+  at: number;
+  text: string;
 }
 interface State {
   players: Player[];
@@ -73,11 +80,13 @@ function shuffledBoard(): number[] {
 
 export class Bingo extends DurableObject<Env> {
   private s: State = { players: [], marks: {} };
+  private chat: ChatMessage[] = []; // stored apart from the game, oldest first
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
       this.s = (await ctx.storage.get<State>("state")) ?? this.s;
+      this.chat = (await ctx.storage.get<ChatMessage[]>("chat")) ?? [];
     });
   }
 
@@ -111,6 +120,8 @@ export class Bingo extends DurableObject<Env> {
       }
       ws.serializeAttachment({ name: p.name });
       ws.send(JSON.stringify({ t: "you", name: p.name }));
+      if (msg.chat) ws.send(JSON.stringify({ t: "chat", all: this.chat }));
+      else this.error(ws, "There's a chat now. Refresh the page to see it."); // page opened before chat existed
       return this.broadcast();
     }
 
@@ -118,7 +129,9 @@ export class Bingo extends DurableObject<Env> {
     if (me && msg?.t === "newGame") {
       // Everything clears; open phones rejoin with their saved name and get a new board.
       this.s = { players: [], marks: {} };
+      this.chat = [];
       await this.save();
+      await this.ctx.storage.put("chat", this.chat);
       for (const other of this.ctx.getWebSockets()) {
         other.serializeAttachment(null);
         try {
@@ -127,6 +140,15 @@ export class Bingo extends DurableObject<Env> {
       }
       return;
     }
+    if (me && msg?.t === "chat") {
+      const text = clean(msg.text, MAX_TEXT);
+      if (!text) return;
+      const m: ChatMessage = { by: me, at: Date.now(), text };
+      this.chat = [...this.chat, m].slice(-MAX_CHAT);
+      await this.ctx.storage.put("chat", this.chat);
+      return this.toPlayers(JSON.stringify({ t: "chat", add: m }));
+    }
+
     const item = msg?.item;
     if (!me || !Number.isInteger(item) || !(item in ITEMS)) return;
 
@@ -185,7 +207,10 @@ export class Bingo extends DurableObject<Env> {
   }
 
   private broadcast() {
-    const m = this.stateMessage();
+    this.toPlayers(this.stateMessage());
+  }
+
+  private toPlayers(m: string) {
     for (const ws of this.ctx.getWebSockets()) {
       if (!ws.deserializeAttachment()) continue; // hasn't entered a name yet
       try {
