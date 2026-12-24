@@ -1,7 +1,6 @@
 import { $, esc } from "./common.js";
 
-const TEST = new URLSearchParams(location.search).has("test"); // practice game with its own boards
-const KEY = TEST ? "dadbingo-test-name" : "dadbingo-name";
+const KEY = "dadbingo-name";
 const FREE = -1;
 const app = $("#app");
 const sheet = $("#sheet");
@@ -10,6 +9,7 @@ try { name = localStorage.getItem(KEY); } catch {}
 let state = null;
 let tab = "mine"; // mine | list | boards
 let viewing = null; // whose board is open in the Boards tab
+let newGameArmed = false; // New game needs a second tap: it clears everyone's board
 let sheetItem = null;
 let sheetSig = ""; // who had tapped the open square when the sheet was drawn
 let ws, retry = 0, pingTimer, toastTimer;
@@ -32,7 +32,7 @@ function send(obj) {
 }
 
 function connect() {
-  const sock = (ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/bingo/ws${TEST ? "?test" : ""}`));
+  const sock = (ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/bingo/ws`));
   sock.onopen = () => {
     retry = 0;
     $("#conn").classList.add("hidden");
@@ -54,9 +54,15 @@ document.addEventListener("visibilitychange", () => {
 });
 
 function onMessage(msg) {
-  if (msg.t === "reset") {
-    try { localStorage.removeItem(KEY); } catch {}
-    location.reload();
+  if (msg.t === "newGame") {
+    if (!name) return;
+    state = null;
+    tab = "mine";
+    viewing = null;
+    newGameArmed = false;
+    closeSheet();
+    send({ t: "join", name });
+    toast(msg.by === name ? "New game started." : `${msg.by} started a new game.`);
   } else if (msg.t === "you") {
     name = msg.name;
     try { localStorage.setItem(KEY, name); } catch {}
@@ -133,7 +139,7 @@ async function syncAlerts() {
   if (!canPush || Notification.permission !== "granted") return;
   try {
     const sub = await (await navigator.serviceWorker.getRegistration("/dadbingo"))?.pushManager.getSubscription();
-    // A subscription made for another game (test or an earlier one) doesn't count here.
+    // A subscription made for an earlier game doesn't count here.
     const key = sub && btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     if (key !== state.pushKey) return;
     alertsOn = true;
@@ -181,7 +187,7 @@ async function toggleAlerts() {
 function renderJoin() {
   app.innerHTML = `<div class="join">
     <h1>Dad Christmas Bingo</h1>
-    <p>${TEST ? "Test game. " : ""}Enter your name to get your board.</p>
+    <p>Enter your name to get your board.</p>
     <form><input id="name" maxlength="16" autocomplete="given-name" placeholder="Your name" aria-label="Your name" required />
     <button class="btn">Get my board</button></form>
     <small>Your board is yours for good. On another phone, use the same name to get it back.</small></div>`;
@@ -204,8 +210,6 @@ function boardHtml(p, editable) {
   });
   return `<div class="board"><div class="letters" aria-hidden="true">${[..."BINGO"].map((c) => `<span>${c}</span>`).join("")}</div><div class="grid">${cells.join("")}</div></div>`;
 }
-
-const testHtml = () => (TEST ? `<div class="viewing"><b>Test game</b><button class="link" data-reset>Reset to zero</button></div>` : "");
 
 function winnerHtml() {
   const w = state.players.filter((p) => p.bingoAt).sort((a, b) => a.bingoAt - b.bingoAt);
@@ -232,11 +236,11 @@ function render() {
     if (p) {
       body = `<div class="viewing"><b>${esc(p.name)}'s board</b><button class="link" data-back>All boards</button></div>` + boardHtml(p, false) + `<p class="hint">Just looking. You can only tap squares on your own board.</p>`;
     } else {
-      body = winnerHtml() + `<div class="panel"><h2>Boards</h2>${state.players.map((x) => `<button class="row person" data-view="${esc(x.name)}"><span>${esc(x.name)}${x.name === name ? " (you)" : ""}</span>${x.bingoAt ? `<span class="pill">Bingo ${time(x.bingoAt)}</span>` : `<span class="go">View</span>`}</button>`).join("")}</div><p class="hint">Not ${esc(name)}? <button class="link" data-switch>Use a different name</button></p>`;
+      body = winnerHtml() + `<div class="panel"><h2>Boards</h2>${state.players.map((x) => `<button class="row person" data-view="${esc(x.name)}"><span>${esc(x.name)}${x.name === name ? " (you)" : ""}</span>${x.bingoAt ? `<span class="pill">Bingo ${time(x.bingoAt)}</span>` : `<span class="go">View</span>`}</button>`).join("")}</div><p class="hint">Not ${esc(name)}? <button class="link" data-switch>Use a different name</button></p><button class="alerts" data-newgame>${newGameArmed ? "Tap again to clear everyone's board" : "New game"}</button>`;
     }
   }
   const y = scrollY;
-  app.innerHTML = `<div class="head"><h1>Dad Christmas Bingo</h1><div class="who">${esc(name)}</div></div>${testHtml()}${body}
+  app.innerHTML = `<div class="head"><h1>Dad Christmas Bingo</h1><div class="who">${esc(name)}</div></div>${body}
     <nav class="tabs">${[["mine", "My board"], ["list", `List (${done}/${state.items.length})`], ["boards", "Boards"]].map(([k, t]) => `<button data-tab="${k}" class="${tab === k ? "on" : ""}">${t}</button>`).join("")}</nav>`;
   scrollTo(0, y);
 }
@@ -247,7 +251,12 @@ app.addEventListener("click", (e) => {
   const d = b.dataset;
   if (d.tab) { tab = d.tab; viewing = null; render(); scrollTo(0, 0); }
   else if (d.view) { viewing = d.view; render(); scrollTo(0, 0); }
-  else if ("reset" in d) send({ t: "reset" });
+  else if ("newgame" in d) {
+    if (newGameArmed) return void send({ t: "newGame" });
+    newGameArmed = true;
+    render();
+    setTimeout(() => { newGameArmed = false; if (tab === "boards" && !viewing) render(); }, 5000);
+  }
   else if ("alerts" in d) toggleAlerts();
   else if ("back" in d) { viewing = null; render(); }
   else if (d.item) openSheet(+d.item);
