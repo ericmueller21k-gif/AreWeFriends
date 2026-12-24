@@ -1,6 +1,7 @@
 {
   "name": "Christmas Bingo",
   "short_name": "Bingo",
+  "start_url": "/dadbingo",
   "scope": "/dadbingo",
   "display": "standalone",
   "background_color": "#12442c",
