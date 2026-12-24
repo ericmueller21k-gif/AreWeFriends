@@ -10,7 +10,7 @@ const FREE = -1; // the middle square
 const ITEMS = [
   "Loudness complaint",
   "Fish tank",
-  "Lauren vs Dad",
+  "Sister conflict with dad",
   "Not taking enough food",
   "Mom late arrival",
   "River magnolia",
