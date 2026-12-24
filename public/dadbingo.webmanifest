@@ -1,0 +1,13 @@
+{
+  "name": "Christmas Bingo",
+  "short_name": "Bingo",
+  "start_url": "/dadbingo",
+  "scope": "/dadbingo",
+  "display": "standalone",
+  "background_color": "#12442c",
+  "theme_color": "#12442c",
+  "icons": [
+    { "src": "/dadbingo-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/dadbingo-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
