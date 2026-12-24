@@ -1,7 +1,7 @@
 import type { Env } from "./room";
 export { Room } from "./room";
 export { Bank } from "./bank";
-import { BINGO_GAME } from "./bingo";
+import { BINGO_GAME, BINGO_TEST_GAME } from "./bingo";
 export { Bingo } from "./bingo";
 
 // No I/O/0/1 so codes are easy to read off a TV.
@@ -43,7 +43,11 @@ export default {
       return stub.fetch(new Request(`https://room/${m[2]}`, req));
     }
 
-    if (url.pathname === "/api/bingo/ws") return env.BINGO.get(env.BINGO.idFromName(BINGO_GAME)).fetch(req);
+    if (url.pathname === "/api/bingo/ws") {
+      // /dadbingo?test plays a separate practice game that can be reset.
+      const game = url.searchParams.has("test") ? BINGO_TEST_GAME : BINGO_GAME;
+      return env.BINGO.get(env.BINGO.idFromName(game)).fetch(req);
+    }
 
     // Short join link: /ABCD -> phone page
     const short = url.pathname.match(/^\/([A-Za-z]{4})\/?$/);

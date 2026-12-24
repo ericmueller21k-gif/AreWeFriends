@@ -66,7 +66,7 @@ async function encrypt(sub: PushSub, text: string): Promise<Uint8Array> {
 }
 
 /** Sends one notification. Returns false if the phone is no longer subscribed. */
-export async function sendPush(sub: PushSub, keys: VapidKeys, contact: string, message: { title: string; body: string }): Promise<boolean> {
+export async function sendPush(sub: PushSub, keys: VapidKeys, contact: string, message: { title: string; body: string; url?: string }): Promise<boolean> {
   const head = b64(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
   const claims = b64(enc.encode(JSON.stringify({ aud: new URL(sub.endpoint).origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: contact })));
   const key = await crypto.subtle.importKey("jwk", keys.privateJwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
