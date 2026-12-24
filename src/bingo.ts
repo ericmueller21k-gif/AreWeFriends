@@ -1,5 +1,4 @@
 import { DurableObject } from "cloudflare:workers";
-import { createVapidKeys, parseSub, sendPush, type PushSub, type VapidKeys } from "./push";
 import type { Env } from "./room";
 
 /** One shared game at /dadbingo. Everyone has the same 24 squares around a free middle, in their own order; a tapped square fills on every board. */
@@ -37,8 +36,6 @@ const ITEMS = [
 const MAX_PLAYERS = 60;
 const MAX_NAME = 16;
 const MAX_COMMENT = 140;
-const MAX_ALERT_PHONES = 100;
-const CONTACT = "https://arewefriends.eric-mueller21k.workers.dev"; // push services want a contact for the sender
 const MAX_TAPS = 3; // people who can claim the same square
 
 const LINES: number[][] = [];
@@ -76,17 +73,11 @@ function shuffledBoard(): number[] {
 
 export class Bingo extends DurableObject<Env> {
   private s: State = { players: [], marks: {} };
-  private subs: (PushSub & { name: string })[] = []; // phones with alerts on
-  private keys!: VapidKeys;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
       this.s = (await ctx.storage.get<State>("state")) ?? this.s;
-      this.subs = (await ctx.storage.get<typeof this.subs>("subs")) ?? [];
-      const keys = await ctx.storage.get<VapidKeys>("vapid");
-      this.keys = keys ?? (await createVapidKeys());
-      if (!keys) await ctx.storage.put("vapid", this.keys);
     });
   }
 
@@ -136,18 +127,9 @@ export class Bingo extends DurableObject<Env> {
       }
       return;
     }
-    if (me && (msg?.t === "alerts" || msg?.t === "alertsOff")) {
-      const sub = parseSub(msg.sub);
-      if (!sub) return this.error(ws, "Alerts didn't work on this phone.");
-      this.subs = this.subs.filter((x) => x.endpoint !== sub.endpoint);
-      if (msg.t === "alerts") this.subs = [...this.subs, { ...sub, name: me }].slice(-MAX_ALERT_PHONES);
-      return this.ctx.storage.put("subs", this.subs);
-    }
-
     const item = msg?.item;
     if (!me || !Number.isInteger(item) || !(item in ITEMS)) return;
 
-    const hadBingo = new Set(this.s.players.filter((p) => this.bingoAt(p)).map((p) => p.name));
     if (msg.t === "mark") {
       const taps = this.s.marks[item] ?? [];
       if (taps.some((m) => m.by === me)) return this.sendState(ws);
@@ -164,32 +146,6 @@ export class Bingo extends DurableObject<Env> {
     } else return;
     await this.save();
     this.broadcast();
-    if (msg.t === "mark") {
-      const winners = this.s.players.filter((p) => !hadBingo.has(p.name) && this.bingoAt(p)).map((p) => p.name);
-      this.ctx.waitUntil(this.alertOthers(me, winners));
-    }
-  }
-
-  /** Phone alerts. They never say which square, since they show on lock screens. */
-  private async alertOthers(me: string, winners: string[]) {
-    const title = winners.length ? `BINGO! ${winners.join(" and ")} got a line` : `${me} marked a square`;
-    const body = winners.length ? `${me} marked the square that did it.` : "Tap to see your board.";
-    const gone = new Set<string>();
-    await Promise.all(
-      this.subs
-        .filter((x) => x.name !== me)
-        .map(async (x) => {
-          try {
-            if (!(await sendPush(x, this.keys, CONTACT, { title, body }))) gone.add(x.endpoint);
-          } catch (err) {
-            console.error("push error", err);
-          }
-        }),
-    );
-    if (gone.size) {
-      this.subs = this.subs.filter((x) => !gone.has(x.endpoint));
-      await this.ctx.storage.put("subs", this.subs);
-    }
   }
 
   async webSocketClose(ws: WebSocket) {
@@ -219,7 +175,6 @@ export class Bingo extends DurableObject<Env> {
       items: ITEMS,
       lines: LINES,
       maxTaps: MAX_TAPS,
-      pushKey: this.keys.publicKey,
       marks: this.s.marks,
       players: this.s.players.map((p) => ({ name: p.name, board: p.board, bingoAt: this.bingoAt(p) })),
     });

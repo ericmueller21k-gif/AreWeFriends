@@ -75,7 +75,6 @@ function onMessage(msg) {
     state = msg;
     render();
     if (before) announce(before);
-    else syncAlerts();
     if (sheetItem !== null) {
       // Someone else changed the square being looked at: redraw, keeping any half-typed comment.
       if (sig(sheetItem) !== sheetSig) {
@@ -116,70 +115,6 @@ function celebrate(text) {
   c.innerHTML = Array.from({ length: 36 }, (_, i) => `<i style="left:${Math.random() * 100}%;background:${["#d9a72e", "#b5202b", "#fff9ec"][i % 3]};animation-delay:${Math.random() * 0.9}s"></i>`).join("");
   document.body.append(c);
   setTimeout(() => c.remove(), 4000);
-}
-
-// ---------- Phone alerts ----------
-
-const canPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-const isApple = /iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-let alertsOn = false;
-
-const subMessage = (t, sub) => {
-  const { endpoint, keys } = sub.toJSON();
-  return { t, sub: { endpoint, p256dh: keys.p256dh, auth: keys.auth } };
-};
-const worker = async () => {
-  await navigator.serviceWorker.register("/dadbingo-sw.js", { scope: "/dadbingo" });
-  return navigator.serviceWorker.ready;
-};
-const keyBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-
-/** If this phone already has alerts on, make sure the server knows (and under the current name). */
-async function syncAlerts() {
-  if (!canPush || Notification.permission !== "granted") return;
-  try {
-    const sub = await (await navigator.serviceWorker.getRegistration("/dadbingo"))?.pushManager.getSubscription();
-    // A subscription made for an earlier game doesn't count here.
-    const key = sub && btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    if (key !== state.pushKey) return;
-    alertsOn = true;
-    send(subMessage("alerts", sub));
-    render();
-  } catch {}
-}
-
-async function toggleAlerts() {
-  if (!canPush) {
-    sheetItem = null;
-    sheet.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><h3>Phone alerts</h3>${
-      isApple
-        ? `<p>iPhones only allow alerts from your Home Screen:</p><ol><li>Tap the Share button in Safari (it may be under the three dots).</li><li>Tap <b>Add to Home Screen</b>.</li><li>Open Bingo from your Home Screen, enter the name <b>${esc(name)}</b>, and turn on alerts there.</li></ol>`
-        : `<p>This browser doesn't allow alerts. Try opening the link in Chrome.</p>`
-    }<button class="cancel" data-close>Close</button></div>`;
-    sheet.classList.remove("hidden");
-    return;
-  }
-  try {
-    if (alertsOn) {
-      const sub = await (await worker()).pushManager.getSubscription();
-      if (sub) { send(subMessage("alertsOff", sub)); await sub.unsubscribe(); }
-      alertsOn = false;
-      toast("Alerts are off.");
-    } else {
-      if ((await Notification.requestPermission()) !== "granted") return toast("Alerts are blocked in this phone's settings.");
-      const pm = (await worker()).pushManager;
-      const old = await pm.getSubscription();
-      if (old) await old.unsubscribe();
-      const sub = await pm.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(state.pushKey) });
-      if (!send(subMessage("alerts", sub))) return;
-      alertsOn = true;
-      toast("Alerts are on.");
-    }
-    render();
-  } catch (err) {
-    console.error(err);
-    toast("Alerts didn't work on this phone.");
-  }
 }
 
 // ---------- Screens ----------
@@ -223,9 +158,9 @@ function render() {
   const me = state?.players.find((p) => p.name === name);
   if (!me) return;
   const done = Object.keys(state.marks).length;
-  let body;
+  let body, below = ""; // the tabs sit between the two
   if (tab === "mine") {
-    body = winnerHtml() + boardHtml(me, true) + `<p class="hint">Tap a square when Dad does it. All times are Central.</p><button class="alerts" data-alerts>${alertsOn ? "Phone alerts are on. Turn off" : "Turn on phone alerts"}</button>`;
+    body = winnerHtml() + boardHtml(me, true);
   } else if (tab === "list") {
     const left = state.items.map((_, i) => i).filter((i) => !state.marks[i]);
     const got = Object.entries(state.marks).sort((a, b) => b[1].at(-1).at - a[1].at(-1).at);
@@ -234,14 +169,16 @@ function render() {
   } else {
     const p = viewing && state.players.find((x) => x.name === viewing);
     if (p) {
-      body = `<div class="viewing"><b>${esc(p.name)}'s board</b><button class="link" data-back>All boards</button></div>` + boardHtml(p, false) + `<p class="hint">Just looking. You can only tap squares on your own board.</p>`;
+      body = `<div class="viewing"><b>${esc(p.name)}'s board</b><button class="link" data-back>All boards</button></div>` + boardHtml(p, false);
+      below = `<p class="hint">Just looking. You can only tap squares on your own board.</p>`;
     } else {
-      body = winnerHtml() + `<div class="panel"><h2>Boards</h2>${state.players.map((x) => `<button class="row person" data-view="${esc(x.name)}"><span>${esc(x.name)}${x.name === name ? " (you)" : ""}</span>${x.bingoAt ? `<span class="pill">Bingo ${time(x.bingoAt)}</span>` : `<span class="go">View</span>`}</button>`).join("")}</div><p class="hint">Not ${esc(name)}? <button class="link" data-switch>Use a different name</button></p><button class="alerts" data-newgame>${newGameArmed ? "Tap again to clear everyone's board" : "New game"}</button>`;
+      body = winnerHtml() + `<div class="panel"><h2>Boards</h2>${state.players.map((x) => `<button class="row person" data-view="${esc(x.name)}"><span>${esc(x.name)}${x.name === name ? " (you)" : ""}</span>${x.bingoAt ? `<span class="pill">Bingo ${time(x.bingoAt)}</span>` : `<span class="go">View</span>`}</button>`).join("")}</div>`;
+      below = `<p class="hint">Not ${esc(name)}? <button class="link" data-switch>Use a different name</button></p><button class="newgame" data-newgame>${newGameArmed ? "Tap again to clear everyone's board" : "New game"}</button>`;
     }
   }
   const y = scrollY;
   app.innerHTML = `<div class="head"><h1>Dad Christmas Bingo</h1><div class="who">${esc(name)}</div></div>${body}
-    <nav class="tabs">${[["mine", "My board"], ["list", `List (${done}/${state.items.length})`], ["boards", "Boards"]].map(([k, t]) => `<button data-tab="${k}" class="${tab === k ? "on" : ""}">${t}</button>`).join("")}</nav>`;
+    <nav class="tabs">${[["mine", "My board"], ["list", `List (${done}/${state.items.length})`], ["boards", "Boards"]].map(([k, t]) => `<button data-tab="${k}" class="${tab === k ? "on" : ""}">${t}</button>`).join("")}</nav>${below}`;
   scrollTo(0, y);
 }
 
@@ -257,7 +194,6 @@ app.addEventListener("click", (e) => {
     render();
     setTimeout(() => { newGameArmed = false; if (tab === "boards" && !viewing) render(); }, 5000);
   }
-  else if ("alerts" in d) toggleAlerts();
   else if ("back" in d) { viewing = null; render(); }
   else if (d.item) openSheet(+d.item);
   else if ("switch" in d) {
